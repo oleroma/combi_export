@@ -7,7 +7,7 @@ import bpy
 from .common import COUNT_LIMIT, blend_dir, root_dir
 from .nodes import cached_menu_items
 from .naming import build_export_dir_parts, clash_key, export_dir, format_export_filename
-from .paths import relative_below
+from .paths import parts_below, relative_below
 from .engine import generate_named_combinations, get_flat_overrides, get_override_signature, resolve_overrides
 
 SUPPORTED_OBJECT_TYPES = {"MESH", "CURVE", "SURFACE", "META", "FONT"}
@@ -171,6 +171,66 @@ def iter_export_files(scene, preset, global_ovrs=None):
         for _combo, tags_by_level, paths_by_level in generate_named_combinations(ovrs):
             for c, obj_prop, bl_obj in items:
                 yield export_file_parts(preset, c, obj_prop, bl_obj, tags_by_level, paths_by_level)
+
+# --- Branches of the tree view ----------------------------------------------------------------------------------------
+# The tree view's export buttons write one branch of the tree: a folder with everything below it, one file, or every
+# folder of one name at one depth (Shift on a folder's button: `big/red` and `small/red`). A branch is the list of names
+# from the top of the tree down to it, as the tree shows them (tree_path).
+BRANCH_KINDS = ('FOLDER', 'FILE', 'SAME_NAME')
+
+def tree_path(root, base, dir_parts, filename):
+    """[top, folder names..., filename]: where the tree view shows a file. The top is the Root folder (`//` when it is
+    not set), or for a file a '..' or absolute sub-folder puts outside it, its whole folder path."""
+    start = root or base
+    folder = export_dir(start, dir_parts, base)
+    below = parts_below(start, folder)
+    if below is None: return [folder, filename]
+    return [root or os.path.normpath("//"), *below, filename]
+
+def branch_matcher(branch, kind='FOLDER'):
+    """A function that tells whether a file's tree_path is in the branch, or None when there is no branch (the whole
+    preset is exported). Names compare like clash_key: without case on Windows and macOS."""
+    if not branch: return None
+    if kind not in BRANCH_KINDS: raise ValueError(f"Unknown branch kind {kind!r}")
+    want = [clash_key(name) for name in branch]
+    depth = len(want)
+
+    def matches(path):
+        have = [clash_key(name) for name in path]
+        if kind == 'FILE': return have == want
+        if len(have) <= depth: return False  # a file above the branch, or beside it with its name
+        if kind == 'SAME_NAME': return have[0] == want[0] and have[depth - 1] == want[-1]
+        return have[:depth] == want
+    return matches
+
+def branch_files(preset, items, tags_by_level, paths_by_level, root, base, matches=None):
+    """(collection entry, object entry, object, file path) of the files one variant writes for `items` (objects with
+    the same overrides), only those in the branch when `matches` (branch_matcher) is given."""
+    files = []
+    for c, obj_prop, bl_obj in items:
+        dir_parts, filename = export_file_parts(preset, c, obj_prop, bl_obj, tags_by_level, paths_by_level)
+        if matches and not matches(tree_path(root, base, dir_parts, filename)): continue
+        files.append((c, obj_prop, bl_obj, os.path.join(export_dir(root or base, dir_parts, base), filename)))
+    return files
+
+def branch_batches(preset, batches, root, base, matches):
+    """(batches, {signature: file count}): the batches of group_by_signature with only the objects that write a file of
+    the branch, so that the worker evaluates no others. A batch without any is left out."""
+    kept, counts = {}, {}
+    for sig, (ovrs, items) in batches.items():
+        used, count = set(), 0
+        for _combo, tags_by_level, paths_by_level in generate_named_combinations(ovrs):
+            files = branch_files(preset, items, tags_by_level, paths_by_level, root, base, matches)
+            count += len(files)
+            used.update(obj_prop.as_pointer() for _c, obj_prop, _bl_obj, _path in files)
+        if count: kept[sig], counts[sig] = (ovrs, [item for item in items if item[1].as_pointer() in used]), count
+    return kept, counts
+
+def is_any_in_branch(preset, export_objects, root, base, matches):
+    """Whether any of `export_objects` (iter_export_objects) writes a file of the branch."""
+    return any(branch_files(preset, items, tags_by_level, paths_by_level, root, base, matches)
+               for ovrs, items in group_by_signature(export_objects).values()
+               for _combo, tags_by_level, paths_by_level in generate_named_combinations(ovrs))
 
 def find_export_clashes(scene, preset, root):
     """{clash key: path} of the output paths that more than one file of the preset would be written to. No limit:

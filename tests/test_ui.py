@@ -1,6 +1,7 @@
 """The data behind the panels: the depsgraph handler that marks the UI cache dirty, and the merge predictions the
 override tables keep between redraws (drawn into a recording layout: the panels themselves need a window)."""
 import itertools
+import json
 import types
 from unittest import mock
 
@@ -538,3 +539,37 @@ class PanelLayoutTests(BlenderTestCase):
                 self.assertLess(log.index(gap), log.index(name))
                 self.assertGreaterEqual(gap.factor, 1.0)
                 self.assertEqual(any(item.kind == "prop" and item.prop == "export_progress" for item in log), exporting)
+
+
+class TreeExportButtonTests(BlenderTestCase):
+    """Every folder and file of the tree has an export button for its branch, in the tree of the active preset."""
+    TREE = {"R": {"big": {"red": {"_files": ["a.stl"]}}, "_files": ["b.stl"]}}
+
+    @staticmethod
+    def buttons(tree, preset_index, expanded=()):
+        layout = FakeLayout()
+        ce.ui.draw_tree_dict(layout, tree, toggled_list=set(expanded), preset_index=preset_index)
+        return [(json.loads(op.branch), op.branch_kind, op.preset_index) for op in layout.log
+                if op.kind == "operator" and op.idname == "export_scene.batch_stl_multi"]
+
+    def test_a_button_per_folder_and_file(self):
+        self.assertEqual(sorted(self.buttons(self.TREE, 2, expanded={"/R/big", "/R/big/red"})), sorted([
+            (["R"], 'FOLDER', 2), (["R", "big"], 'FOLDER', 2), (["R", "big", "red"], 'FOLDER', 2),
+            (["R", "big", "red", "a.stl"], 'FILE', 2), (["R", "b.stl"], 'FILE', 2)]))
+
+    def test_a_collapsed_folder_keeps_its_button(self):
+        self.assertEqual(sorted(self.buttons(self.TREE, 0)), sorted([
+            (["R"], 'FOLDER', 0), (["R", "big"], 'FOLDER', 0), (["R", "b.stl"], 'FILE', 0)]))
+
+    def test_none_in_the_tree_of_every_preset(self):
+        self.assertEqual(self.buttons(self.TREE, -1), [])
+
+    def test_none_beside_the_limit_note(self):
+        self.assertEqual(self.buttons({"R": {"_files": [ce.ui_cache.TREE_LIMITED]}}, 0), [(["R"], 'FOLDER', 0)])
+
+    def test_shift_is_in_the_tooltip(self):
+        op = ce.export_operator.EXPORT_OT_batch_stl_multi
+        props = types.SimpleNamespace(branch=json.dumps(["R", "big", "red"]), branch_kind='FOLDER')
+        self.assertIn("Shift", op.description(bpy.context, props))
+        props.branch_kind = 'FILE'
+        self.assertEqual(op.description(bpy.context, props), "Export only red")
