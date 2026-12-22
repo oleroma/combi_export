@@ -32,6 +32,7 @@ For in-depth architectural details, execution flowcharts, and engine design, see
 * **NumPy Direct Memory Buffering:** Reads vertex coordinates, face indices, and loop normals directly into continuous memory buffers via `foreach_get`.
 * **Vectorized Transformations:** Transforms vertex positions and face normals using SIMD matrix arithmetic in NumPy, accounting for world matrices and negative determinant winding flips.
 * **Instances Included:** Unrealized Geometry Nodes instances are exported together with the object's own mesh.
+* **Support Marks:** Faces marked with the `orca_support` attribute (0 none, 1 support, 2 blocker) are saved in the STL's own per-triangle field, where the Orca3mf add-on reads them. Export again after changing marks.
 * **Instant Disk Streaming:** Meshes with hundreds of thousands of triangles are triangulated, evaluated, and streamed to disk in milliseconds.
 
 ### 2. Adaptive Dual-Path Execution Model
