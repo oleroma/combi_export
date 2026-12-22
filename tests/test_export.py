@@ -771,14 +771,37 @@ class BranchExportTests(BlenderTestCase):
             self.assertEqual(run_export()[0], {'FINISHED'})
             self.assertEqual(wm.batch_stl_info_tab, tab)
 
-    def test_shift_on_a_file_exports_every_file_of_the_name_at_its_depth(self):
+    def shift_click(self, *path):
+        """The files Shift on a file's button writes (path: its names below the root)."""
+        for name in written_files(self.tmp): os.remove(os.path.join(self.tmp, name))
+        run, context = ExportRun(branch=[self.top(), *path], branch_kind='FILE'), ContextProxy()
+        self.assertEqual(run.drive(context, run.invoke(context, types.SimpleNamespace(shift=True))), {'FINISHED'}, run.reports)
+        return written_files(self.tmp)
+
+    def test_shift_on_a_file_with_one_name_everywhere(self):
         self.two_levels()
         make_object("Lid", group=bpy.data.node_groups["GN"])
-        run, context = ExportRun(branch=[self.top(), "1", "3", "Box.stl"], branch_kind='FILE'), ContextProxy()
-        self.assertEqual(run.drive(context, run.invoke(context, types.SimpleNamespace(shift=True))), {'FINISHED'})
-        self.assertEqual(written_files(self.tmp), ["1/3/Box.stl", "1/4/Box.stl", "2/3/Box.stl", "2/4/Box.stl"])
-        same = ce.targets.branch_matcher(["R", "1", "Box.stl"], 'SAME_FILE')
-        self.assertTrue(same(["R", "2", "Box.stl"]))
-        self.assertFalse(same(["R", "Box.stl"]), "another depth")
-        self.assertFalse(same(["R", "2", "x", "Box.stl"]), "another depth")
-        self.assertFalse(same(["R", "2", "Lid.stl"]))
+        self.assertEqual(self.shift_click("1", "3", "Box.stl"), ["1/3/Box.stl", "1/4/Box.stl", "2/3/Box.stl", "2/4/Box.stl"])
+
+    def test_shift_on_a_file_does_not_depend_on_its_name(self):
+        """The size names the folder and the file, Count only the file: the counterpart has the same Count."""
+        make_object("Box", group=make_gn_group())
+        make_object("Lid", group=bpy.data.node_groups["GN"])
+        preset = make_preset()
+        size = override(preset.nodegroups, "Word", "STRING", "\\big", "\\small")
+        for value, tag in zip(size.values, ("huge", "x_*")): value.use_tag, value.tag = True, tag
+        override(preset.nodegroups, "Count", "INT", "_3", "_4")
+        ce.targets.sync_collection_objects(preset.collections[0])
+        next(o for o in preset.collections[0].objects if o.name == "Box").export_name = "my part"
+        files = sorted(planned_paths())
+        big = [f for f in files if f.startswith("big/my")]
+        self.assertEqual((len(files), len(big)), (8, 2), files)
+        for name in big:
+            small, = (f for f in files if f.startswith("small/my") and f[-5:] == name[-5:])
+            self.assertNotEqual(small.split("/")[1], name.split("/")[1])
+            self.assertEqual(self.shift_click(*name.split("/")), [name, small])
+
+    def test_shift_on_a_file_without_counterparts(self):
+        make_object("Box", group=make_gn_group())
+        override(make_preset().nodegroups, "Count", "INT", "_3", "_4")
+        self.assertEqual(self.shift_click("Box_3.stl"), ["Box_3.stl"])

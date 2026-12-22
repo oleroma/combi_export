@@ -8,7 +8,8 @@ from .common import COUNT_LIMIT, blend_dir, root_dir
 from .nodes import cached_menu_items
 from .naming import build_export_dir_parts, clash_key, export_dir, format_export_filename
 from .paths import parts_below, relative_below
-from .engine import generate_named_combinations, get_flat_overrides, get_override_signature, resolve_overrides
+from .engine import (_known_branch_dirs, generate_named_combinations, get_flat_overrides, get_override_signature,
+    resolve_overrides, variant_in_folder)
 
 SUPPORTED_OBJECT_TYPES = {"MESH", "CURVE", "SURFACE", "META", "FONT"}
 
@@ -174,7 +175,8 @@ def iter_export_files(scene, preset, global_ovrs=None):
 
 # --- Branches of the tree view ----------------------------------------------------------------------------------------
 # The tree view's export buttons write one branch of the tree: a folder with everything below it or one file, or with
-# Shift every folder or file of its name at its depth (`big/red` and `small/red`). A branch is the list of names
+# Shift every folder of its name at its depth (`big/red` and `small/red`), or the file's counterparts in the other
+# folders of its depth (same_files). A branch is the list of names
 # from the top of the tree down to it, as the tree shows them (tree_path).
 BRANCH_KINDS = ('FOLDER', 'FILE', 'SAME_NAME', 'SAME_FILE')
 
@@ -189,16 +191,18 @@ def tree_path(root, base, dir_parts, filename):
 
 def branch_matcher(branch, kind='FOLDER'):
     """A function that tells whether a file's tree_path is in the branch, or None when there is no branch (the whole
-    preset is exported). Names compare like clash_key: without case on Windows and macOS."""
+    preset is exported). 'FILES' takes a list of tree paths instead of one (same_files). Names compare like clash_key: without case on Windows and macOS."""
     if not branch: return None
-    if kind not in BRANCH_KINDS: raise ValueError(f"Unknown branch kind {kind!r}")
+    if kind == 'FILES':
+        wanted = {tuple(map(clash_key, path)) for path in branch}
+        return lambda path: tuple(map(clash_key, path)) in wanted
+    if kind not in ('FOLDER', 'FILE', 'SAME_NAME'): raise ValueError(f"Unknown branch kind {kind!r}")
     want = [clash_key(name) for name in branch]
     depth = len(want)
 
     def matches(path):
         have = [clash_key(name) for name in path]
         if kind == 'FILE': return have == want
-        if kind == 'SAME_FILE': return len(have) == depth and have[0] == want[0] and have[-1] == want[-1]
         if len(have) <= depth: return False  # a file above the branch, or beside it with its name
         if kind == 'SAME_NAME': return have[0] == want[0] and have[depth - 1] == want[-1]
         return have[:depth] == want
@@ -213,6 +217,28 @@ def branch_files(preset, items, tags_by_level, paths_by_level, root, base, match
         if matches and not matches(tree_path(root, base, dir_parts, filename)): continue
         files.append((c, obj_prop, bl_obj, os.path.join(export_dir(root or base, dir_parts, base), filename)))
     return files
+
+def same_files(preset, export_objects, root, base, path):
+    """The tree paths of a file and its counterparts in the other folders at its depth: the files of the same object with
+    the same values, apart from the values that name the folders (variant_in_folder), and the files of the same name."""
+    batches = group_by_signature(export_objects).values()
+    is_file = branch_matcher(path, 'FILE')
+
+    def files():
+        for ovrs, items in batches:
+            known = _known_branch_dirs(ovrs)
+            for combo, tags_by_level, paths_by_level in generate_named_combinations(ovrs, known):
+                variant = None
+                for c, obj_prop, bl_obj in items:
+                    file_path = tree_path(root, base, *export_file_parts(preset, c, obj_prop, bl_obj, tags_by_level, paths_by_level))
+                    if len(file_path) != len(path) or clash_key(file_path[0]) != clash_key(path[0]): continue
+                    if variant is None: variant = variant_in_folder(ovrs, combo, known)
+                    yield file_path, (bl_obj.name_full, variant)
+
+    wanted = next((identity for file_path, identity in files() if is_file(file_path)), None)
+    if wanted is None: return [list(path)]
+    name = clash_key(path[-1])
+    return [file_path for file_path, identity in files() if identity == wanted or clash_key(file_path[-1]) == name]
 
 def branch_batches(preset, batches, root, base, matches):
     """(batches, {signature: file count}): the batches of group_by_signature with only the objects that write a file of
