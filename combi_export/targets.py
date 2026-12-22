@@ -173,10 +173,10 @@ def iter_export_files(scene, preset, global_ovrs=None):
                 yield export_file_parts(preset, c, obj_prop, bl_obj, tags_by_level, paths_by_level)
 
 # --- Branches of the tree view ----------------------------------------------------------------------------------------
-# The tree view's export buttons write one branch of the tree: a folder with everything below it, one file, or every
-# folder of one name at one depth (Shift on a folder's button: `big/red` and `small/red`). A branch is the list of names
+# The tree view's export buttons write one branch of the tree: a folder with everything below it or one file, or with
+# Shift every folder or file of its name at its depth (`big/red` and `small/red`). A branch is the list of names
 # from the top of the tree down to it, as the tree shows them (tree_path).
-BRANCH_KINDS = ('FOLDER', 'FILE', 'SAME_NAME')
+BRANCH_KINDS = ('FOLDER', 'FILE', 'SAME_NAME', 'SAME_FILE')
 
 def tree_path(root, base, dir_parts, filename):
     """[top, folder names..., filename]: where the tree view shows a file. The top is the Root folder (`//` when it is
@@ -198,6 +198,7 @@ def branch_matcher(branch, kind='FOLDER'):
     def matches(path):
         have = [clash_key(name) for name in path]
         if kind == 'FILE': return have == want
+        if kind == 'SAME_FILE': return len(have) == depth and have[0] == want[0] and have[-1] == want[-1]
         if len(have) <= depth: return False  # a file above the branch, or beside it with its name
         if kind == 'SAME_NAME': return have[0] == want[0] and have[depth - 1] == want[-1]
         return have[:depth] == want

@@ -41,8 +41,8 @@ def draw_export_progress(layout, presets, show_names=False):
         row.operator("batch_stl.cancel_export", text="", icon=ICONS['CANCEL']).preset_uid = preset.uid
 
 def draw_branch_export(row, preset_index, names, kind):
-    """The export button of a folder or file row of the tree: exports only that branch (Shift on a folder: every
-    folder of its name at its depth). Not drawn without a preset (the tree of every preset), greyed out while the
+    """The export button of a folder or file row of the tree: exports only that branch (Shift: every folder or
+    file of its name at its depth). Not drawn without a preset (the tree of every preset), greyed out while the
     preset is exporting (it runs one export at a time)."""
     if preset_index < 0: return
     job = get_job(bpy.context.scene.batch_stl_presets[preset_index])
@@ -632,7 +632,7 @@ class VIEW3D_PT_batch_export_stl_info(bpy.types.Panel):
             child_col = split.column()
             child_col.label(text="  • Shift + Add Input (+): Auto-populates all exposed inputs", icon=ICONS['ADD'])
             child_col.label(text="  • Shift + Up/Down: Move group to parent tier / copy to all child tiers", icon=ICONS['UP'])
-            child_col.label(text="  • Shift + Export on a tree folder: Exports every folder of that name at that depth", icon=ICONS['EXPORT'])
+            child_col.label(text="  • Shift + Export in the tree: Exports every folder / file of that name at that depth", icon=ICONS['EXPORT'])
             child_col.label(text="  • Copy/Paste/Import/Export: Transfer configurations seamlessly", icon=ICONS['COPY'])
             child_col.label(text="  • Instant Deletion: Empty a field & submit, or click its X, to delete it", icon=ICONS['DEL'])
             child_col.label(text="  • Validation: Invalid inputs are rejected and reset safely", icon=ICONS['CHECK_ON'])

@@ -579,7 +579,7 @@ class TreeExportButtonTests(BlenderTestCase):
         props = types.SimpleNamespace(branch=json.dumps(["R", "big", "red"]), branch_kind='FOLDER')
         self.assertIn("Shift", op.description(bpy.context, props))
         props.branch_kind = 'FILE'
-        self.assertEqual(op.description(bpy.context, props), "Export only red")
+        self.assertIn("every other red", op.description(bpy.context, props))
 
     def test_progress_is_below_the_tree_while_exporting(self):
         wm, scene = bpy.context.window_manager, bpy.context.scene

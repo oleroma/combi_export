@@ -65,7 +65,7 @@ Generate variant permutations across any socket. A sweep is typed in the value f
 ### 5. Predictive Directory Tree & Overwrite Protection
 * **Interactive Nested UI Hierarchy:** Calculates permutations ahead of time and displays an interactive directory hierarchy using collapsible nested UI boxes and indentation. Dedicated toolbar buttons let you quickly toggle the Global View, Expand All, Collapse All, or recursively Expand Last subdirectory.
 * **Pre-Export Clash Detection:** The tree view highlights output paths written more than once. Every export checks all of its output paths first (no matter how many) and stops with an error if two files would land on the same path, before anything is written.
-* **Export One Branch:** Every folder and file in the tree has an export button that writes only that branch. `Shift` + click on a folder exports every folder with that name at the same depth (e.g. `big/red` and `small/red`). The tree of all presets (globe button) has no export buttons.
+* **Export One Branch:** Every folder and file in the tree has an export button that writes only that branch. `Shift` + click exports every folder or file with that name at the same depth (e.g. `big/red` and `small/red`). The tree of all presets (globe button) has no export buttons.
 * **Export Progress:** While a preset exports, a progress bar with a cancel button is shown below the tree. The export log is in the *Console Log* tab.
 * **Decoupled UI Cache:** Background timer cache (~10Hz). Variant counts are computed without listing the variants whenever every combination of values is exported; only branch-limited setups are counted one by one, up to 5,000 per object (shown as `5000+`). The tree preview shows up to 5,000 files.
 

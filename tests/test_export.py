@@ -770,3 +770,15 @@ class BranchExportTests(BlenderTestCase):
             wm.batch_stl_info_tab = tab
             self.assertEqual(run_export()[0], {'FINISHED'})
             self.assertEqual(wm.batch_stl_info_tab, tab)
+
+    def test_shift_on_a_file_exports_every_file_of_the_name_at_its_depth(self):
+        self.two_levels()
+        make_object("Lid", group=bpy.data.node_groups["GN"])
+        run, context = ExportRun(branch=[self.top(), "1", "3", "Box.stl"], branch_kind='FILE'), ContextProxy()
+        self.assertEqual(run.drive(context, run.invoke(context, types.SimpleNamespace(shift=True))), {'FINISHED'})
+        self.assertEqual(written_files(self.tmp), ["1/3/Box.stl", "1/4/Box.stl", "2/3/Box.stl", "2/4/Box.stl"])
+        same = ce.targets.branch_matcher(["R", "1", "Box.stl"], 'SAME_FILE')
+        self.assertTrue(same(["R", "2", "Box.stl"]))
+        self.assertFalse(same(["R", "Box.stl"]), "another depth")
+        self.assertFalse(same(["R", "2", "x", "Box.stl"]), "another depth")
+        self.assertFalse(same(["R", "2", "Lid.stl"]))

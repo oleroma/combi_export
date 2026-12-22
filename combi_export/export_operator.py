@@ -58,8 +58,8 @@ class EXPORT_OT_batch_stl_multi(bpy.types.Operator):
     bl_options = {"REGISTER"}
     preset_index: bpy.props.IntProperty(name="Preset Index", description="Preset to export; -1 exports the active preset", default=-1, options={'SKIP_SAVE'})
     # The tree view's export buttons: one branch of the tree (targets.branch_matcher), as a JSON list of the names from
-    # the top of the tree down to it. Empty exports the whole preset. Shift on a folder's button exports every folder of
-    # that name at that depth.
+    # the top of the tree down to it. Empty exports the whole preset. Shift exports every folder or file of that
+    # name at that depth.
     branch: bpy.props.StringProperty(name="Branch", description="Names from the top of the tree to the folder or file to export (JSON list)", options={'SKIP_SAVE', 'HIDDEN'})
     branch_kind: bpy.props.EnumProperty(name="Branch Kind", items=[(k, k.replace('_', ' ').title(), "") for k in BRANCH_KINDS], default='FOLDER', options={'SKIP_SAVE', 'HIDDEN'})
     echo = False  # print the log lines too (a scripted export, see execute)
@@ -78,11 +78,12 @@ class EXPORT_OT_batch_stl_multi(bpy.types.Operator):
         if not properties.branch: return cls.bl_description
         try: name = json.loads(properties.branch)[-1]
         except (ValueError, IndexError, TypeError): name = "?"
-        if properties.branch_kind == 'FILE': return f"Export only {name}"
+        if properties.branch_kind == 'FILE': return f"Export only this {name}.\nShift: also every other {name} at this depth"
         return f"Export only the files in {name}.\nShift: also every other folder named {name} at this depth"
 
     def invoke(self, context, event):
-        if self.branch and self.branch_kind == 'FOLDER' and getattr(event, "shift", False): self.branch_kind = 'SAME_NAME'
+        if self.branch and getattr(event, "shift", False):
+            self.branch_kind = {'FOLDER': 'SAME_NAME', 'FILE': 'SAME_FILE'}.get(self.branch_kind, self.branch_kind)
         result = self._start(context)
         if result == {'RUNNING_MODAL'}:
             self._timer = context.window_manager.event_timer_add(0.1, window=context.window)
@@ -174,7 +175,9 @@ class EXPORT_OT_batch_stl_multi(bpy.types.Operator):
             if not direct_files and not needs_headless:
                 self.report({'WARNING'}, f"Nothing to export in {'/'.join(branch[1:]) or branch[0]}")
                 return {"CANCELLED"}
-            what = f"every folder named {branch[-1]} at its depth" if self.branch_kind == 'SAME_NAME' else '/'.join(branch[1:]) or branch[0]
+            what = '/'.join(branch[1:]) or branch[0]
+            if self.branch_kind in ('SAME_NAME', 'SAME_FILE'):
+                what = f"every {'folder' if self.branch_kind == 'SAME_NAME' else 'file'} named {branch[-1]} at its depth"
             self._log(job, f"=== EXPORTING ONLY {what} ===")
         else:
             direct_files = branch_files(preset, objects_to_export_directly, None, None, preset_root, base)
