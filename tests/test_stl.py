@@ -6,7 +6,7 @@ import numpy as np
 
 import bpy
 import combi_export as ce
-from helpers import BlenderTestCase, cube_mesh, get_collection, make_instancing_group, make_object, read_stl
+from helpers import BlenderTestCase, add_support_marks, cube_mesh, get_collection, make_instancing_group, make_object, read_stl
 
 
 class STLWriterTests(BlenderTestCase):
@@ -75,6 +75,30 @@ class STLWriterTests(BlenderTestCase):
         header, recs = read_stl(self.write(ob)[0])
         self.assertEqual(header, ce.stl.STL_HEADER)
         self.assertFalse(recs["attr"].any())
+
+    def test_every_number_type_of_support_marks_is_saved(self):
+        for data_type, values, expected in (("INT", (1, 2, 3, -1), [1, 2, 0, 0]), ("INT8", (1, 2, 3, -1), [1, 2, 0, 0]),
+                                            ("BOOLEAN", (True, False, True, False), [1, 0, 1, 0]),
+                                            ("FLOAT", (1.0, 2.0, 65537.0, math.nan), [1, 2, 0, 0])):
+            with self.subTest(data_type):
+                ob = make_object(data_type, mesh=cube_mesh())
+                marks = ob.data.attributes.new("orca_support", data_type, 'FACE')
+                for face, value in enumerate(values): marks.data[face].value = value
+                header, recs = read_stl(self.write(ob, f"{data_type}.stl")[0])
+                self.assertEqual(header, ce.stl.MARKED_STL_HEADER)
+                self.assertEqual(recs["attr"].tolist(), [v for v in expected + [0, 0] for _ in range(2)])
+
+    def test_support_marks_of_instances_are_saved(self):
+        """Also when all of them are 0: the header still says that the marks are in the file."""
+        group = make_instancing_group(count=3)
+        store = add_support_marks(group, "Instance", 2)
+        ob = make_object("Inst", group=group)
+        for value in (2, 0):
+            with self.subTest(value):
+                store.inputs["Value"].default_value = value
+                header, recs = read_stl(self.write(ob, f"{value}.stl")[0])
+                self.assertEqual(header, ce.stl.MARKED_STL_HEADER)
+                self.assertEqual(recs["attr"].tolist(), [value] * 3 * 12)
 
     def test_empty_mesh_writes_nothing(self):
         ob = make_object("Empty", mesh=bpy.data.meshes.new("empty"))

@@ -225,7 +225,7 @@ Instead of creating intermediate text or using standard single-threaded Python f
      ```
    - Written to disk as `STL_HEADER`, `struct.pack('<I', num_tris)`, then each record array (object mesh plus its instances) streamed with `ndarray.tofile()`, so the arrays are never concatenated in memory.
    - The output folder is created only when there is geometry to write; objects with no triangles are skipped.
-5. **Support marks**: when the evaluated mesh has the face attribute `orca_support` (0 none, 1 support, 2 blocker), each triangle's `attr` field holds its face's value and the header is `MARKED_STL_HEADER`, also when every value is 0. Orca3mf's Build reads the marks from there instead of setting every variant again. Files of meshes without the attribute do not change: `STL_HEADER`, `attr` 0.
+5. **Support marks**: when the evaluated mesh (or that of an instance) has the face attribute `orca_support` (0 none, 1 support, 2 blocker), each triangle's `attr` field holds its face's value and the header is `MARKED_STL_HEADER`, also when every value is 0. Orca3mf's Build reads the marks from there instead of setting every variant again. Files of meshes without the attribute do not change: `STL_HEADER`, `attr` 0.
 
 ---
 
