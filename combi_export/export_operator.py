@@ -150,7 +150,6 @@ class EXPORT_OT_batch_stl_multi(bpy.types.Operator):
             self.report({'ERROR'}, f"Export aborted: {len(clashes)} files would be written more than once (e.g. {next(iter(clashes.values()))}). Check the tree view.")
             return {"CANCELLED"}
 
-        context.window_manager.batch_stl_info_tab = 'LOG'
         job.console_logs.clear()
 
         for c in preset.collections:

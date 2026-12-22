@@ -761,3 +761,12 @@ class BranchExportTests(BlenderTestCase):
         result, run = run_export(branch=[top, "2", "Lid.stl"], branch_kind='FILE')
         self.assertEqual(result, {'FINISHED'}, "\n".join(run.log()))
         self.assertEqual(written_files(self.tmp), ["2/Lid.stl"])
+
+    def test_an_export_keeps_the_open_tab(self):
+        make_object("Plain", mesh=cube_mesh())
+        make_preset()
+        wm = bpy.context.window_manager
+        for tab in ('TREE', 'LOG'):
+            wm.batch_stl_info_tab = tab
+            self.assertEqual(run_export()[0], {'FINISHED'})
+            self.assertEqual(wm.batch_stl_info_tab, tab)

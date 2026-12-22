@@ -156,6 +156,8 @@ class FakeLayout:
         getattr(data, prop)
         self._record(kind="prop", prop=prop, text=text, icon=icon)
 
+    def progress(self, text="", factor=0.0, type='BAR', **_kwargs): self._record(kind="progress", text=text, factor=factor)
+
     def template_list(self, list_class, list_id, data, prop, active_data, active_prop, rows=5, maxrows=5, **_kwargs):
         self._record(kind="template_list", list_class=list_class, rows=rows, maxrows=maxrows)
 
@@ -543,6 +545,11 @@ class PanelLayoutTests(BlenderTestCase):
 
 class TreeExportButtonTests(BlenderTestCase):
     """Every folder and file of the tree has an export button for its branch, in the tree of the active preset."""
+    def setUp(self):
+        super().setUp()
+        make_object("Box")
+        for name in ("P0", "P1", "P2"): make_preset(name)
+
     TREE = {"R": {"big": {"red": {"_files": ["a.stl"]}}, "_files": ["b.stl"]}}
 
     @staticmethod
@@ -573,3 +580,25 @@ class TreeExportButtonTests(BlenderTestCase):
         self.assertIn("Shift", op.description(bpy.context, props))
         props.branch_kind = 'FILE'
         self.assertEqual(op.description(bpy.context, props), "Export only red")
+
+    def test_progress_is_below_the_tree_while_exporting(self):
+        wm, scene = bpy.context.window_manager, bpy.context.scene
+        wm.batch_stl_info_tab, wm.batch_stl_info_global, scene.batch_stl_preset_index = 'TREE', False, 1
+        ce.data.ensure_preset_uids(scene)
+        ce.common.mark_dirty()
+        ce.ui_cache.rebuild_ui_cache_if_dirty()
+        def draw():
+            layout = FakeLayout()
+            ce.ui.VIEW3D_PT_batch_export_stl_info.draw(types.SimpleNamespace(layout=layout), bpy.context)
+            enabled = {op.layout.attrs["enabled"] for op in layout.log if op.kind == "operator" and op.idname == "export_scene.batch_stl_multi"}
+            return [(item.text, item.factor) for item in layout.log if item.kind == "progress"], enabled
+        self.assertEqual(draw(), ([], {True}))
+        job = ce.data.get_job(scene.batch_stl_presets[1], create=True)
+        job.is_exporting, job.export_progress, job.export_status = True, 0.5, "Obj 2/4 | 1.0s"
+        self.addCleanup(setattr, job, "is_exporting", False)
+        self.assertEqual(draw(), ([("Obj 2/4 | 1.0s", 0.5)], {False}))
+        wm.batch_stl_info_global = True
+        self.addCleanup(setattr, wm, "batch_stl_info_global", False)
+        self.assertEqual(draw()[0], [("P1: Obj 2/4 | 1.0s", 0.5)])
+        wm.batch_stl_info_global, scene.batch_stl_preset_index = False, 0
+        self.assertEqual(draw(), ([], {True}), "another preset is active")

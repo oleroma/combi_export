@@ -30,10 +30,24 @@ ICONS = {
     'MERGE': 'AUTOMERGE_ON', 'PLAIN': 'DOT', 'STANDBY': 'FF', 'SAVE_JSON': 'FILE_TICK', 'BROWSE': 'FILEBROWSER'
 }
 
+def draw_export_progress(layout, presets, show_names=False):
+    """A progress bar with a cancel button for each of `presets` that is exporting; nothing when none is."""
+    for preset in presets:
+        job = get_job(preset)
+        if not (job and job.is_exporting): continue
+        row = layout.row(align=True)
+        text = f"{preset.name}: {job.export_status}" if show_names else job.export_status
+        row.progress(factor=job.export_progress, text=text, type='BAR')
+        row.operator("batch_stl.cancel_export", text="", icon=ICONS['CANCEL']).preset_uid = preset.uid
+
 def draw_branch_export(row, preset_index, names, kind):
     """The export button of a folder or file row of the tree: exports only that branch (Shift on a folder: every
-    folder of its name at its depth). Not drawn without a preset (the tree of every preset)."""
+    folder of its name at its depth). Not drawn without a preset (the tree of every preset), greyed out while the
+    preset is exporting (it runs one export at a time)."""
     if preset_index < 0: return
+    job = get_job(bpy.context.scene.batch_stl_presets[preset_index])
+    row = row.row(align=True)
+    row.enabled = not (job and job.is_exporting)
     row.operator_context = 'INVOKE_DEFAULT'
     op = row.operator("export_scene.batch_stl_multi", text="", icon=ICONS['EXPORT'], emboss=False)
     op.preset_index, op.branch, op.branch_kind = preset_index, json.dumps(names), kind
@@ -586,6 +600,10 @@ class VIEW3D_PT_batch_export_stl_info(bpy.types.Panel):
             expand_tools.operator("batch_stl.tree_expansion", text="", icon=ICONS['EXPAND_ALL']).mode = 'EXPAND_ALL'
             expand_tools.operator("batch_stl.tree_expansion", text="", icon=ICONS['COLLAPSE_ALL']).mode = 'COLLAPSE_ALL'
             expand_tools.operator("batch_stl.tree_expansion", text="", icon=ICONS['EXPAND_LAST']).mode = 'EXPAND_LAST'
+
+            is_global = wm.batch_stl_info_global
+            active = get_active_preset(scene)
+            draw_export_progress(layout, scene.batch_stl_presets if is_global else [active] if active else [], show_names=is_global)
 
         layout.separator()
 
