@@ -1,4 +1,5 @@
 """Fixtures shared by the tests. Everything here runs inside headless Blender (see run.py)."""
+import json
 import os
 import shutil
 import struct
@@ -225,8 +226,9 @@ class ExportRun:
         _op.echo, _op.direct_budget, _op.process, _op.instance_arrays, _op.direct_queue, _op.direct_total, _op.direct_done,
         _op.worker_done)
 
-    def __init__(self, preset_index=-1):
+    def __init__(self, preset_index=-1, branch=None, branch_kind='FOLDER'):
         self.preset_index = preset_index
+        self.branch, self.branch_kind = json.dumps(branch) if branch else "", branch_kind
         self.reports = []
 
     def report(self, level, message): self.reports.append((next(iter(level)), message))
@@ -252,8 +254,9 @@ class ExportRun:
         return [line.text for line in job.console_logs] if job else []
 
 
-def run_export(preset_index=-1, timeout=180.0):
-    run = ExportRun(preset_index)
+def run_export(preset_index=-1, timeout=180.0, branch=None, branch_kind='FOLDER'):
+    """Export the preset (or only `branch` of its tree view, a list of names from the top of the tree)."""
+    run = ExportRun(preset_index, branch, branch_kind)
     result = run(timeout)
     return result, run
 

@@ -663,3 +663,145 @@ class WorkerProtocolTests(BlenderTestCase):
         self.assertEqual(self.run.modal(ContextProxy(), TIMER), {'CANCELLED'})
         self.assertTrue(self.run.process.killed)
         self.assertFalse(self.job.is_exporting)
+
+
+class BranchExportTests(BlenderTestCase):
+    """The tree view's export buttons: one folder with everything below it, one file, or with Shift every folder of one
+    name at one depth."""
+
+    def top(self):
+        tree, _duplicates = ce.ui_cache.build_tree_dict(bpy.context)
+        return next(iter(tree))
+
+    def two_levels(self):
+        """1/3, 1/4, 2/3, 2/4 of Box, and Plain (no overrides) at the top."""
+        make_object("Box", group=make_gn_group())
+        make_object("Plain", mesh=cube_mesh())
+        preset = make_preset()
+        override(preset.nodegroups, "Size", "FLOAT", "\\1", "\\2")
+        override(preset.nodegroups, "Count", "INT", "\\3", "\\4")
+        self.assertEqual(sorted(planned_paths()), ["1/3/Box.stl", "1/4/Box.stl", "2/3/Box.stl", "2/4/Box.stl", "Plain.stl"])
+        return preset
+
+    def test_matcher(self):
+        matches = ce.targets.branch_matcher(["R", "big", "red"])
+        self.assertTrue(matches(["R", "big", "red", "a.stl"]))
+        self.assertTrue(matches(["R", "big", "red", "x", "a.stl"]))
+        self.assertFalse(matches(["R", "big", "redder", "a.stl"]))
+        self.assertFalse(matches(["R", "small", "red", "a.stl"]))
+        self.assertFalse(matches(["R", "big", "red"]), "a file named like the folder, next to it")
+        same = ce.targets.branch_matcher(["R", "big", "red"], 'SAME_NAME')
+        self.assertTrue(same(["R", "small", "red", "a.stl"]))
+        self.assertFalse(same(["R", "small", "x", "red", "a.stl"]), "another depth")
+        self.assertFalse(same(["Q", "small", "red", "a.stl"]), "another top")
+        file = ce.targets.branch_matcher(["R", "big", "a.stl"], 'FILE')
+        self.assertTrue(file(["R", "big", "a.stl"]))
+        self.assertFalse(file(["R", "big", "a.stl", "b.stl"]))
+        self.assertIsNone(ce.targets.branch_matcher(None))
+
+    def test_folder_exports_only_its_branch(self):
+        self.two_levels()
+        result, run = run_export(branch=[self.top(), "1"])
+        self.assertEqual(result, {'FINISHED'}, "\n".join(run.log()))
+        self.assertEqual(written_files(self.tmp), ["1/3/Box.stl", "1/4/Box.stl"])
+
+    def test_shift_exports_every_folder_of_the_name_at_its_depth(self):
+        self.two_levels()
+        result, run = run_export(branch=[self.top(), "1", "3"], branch_kind='SAME_NAME')
+        self.assertEqual(result, {'FINISHED'}, "\n".join(run.log()))
+        self.assertEqual(written_files(self.tmp), ["1/3/Box.stl", "2/3/Box.stl"])
+
+    def test_shift_click_turns_a_folder_into_same_name(self):
+        self.two_levels()
+        run = ExportRun(branch=[self.top(), "1", "3"])
+        run.drive(ContextProxy(), run.invoke(ContextProxy(), types.SimpleNamespace(shift=True)))
+        self.assertEqual(written_files(self.tmp), ["1/3/Box.stl", "2/3/Box.stl"])
+
+    def test_one_file(self):
+        self.two_levels()
+        result, run = run_export(branch=[self.top(), "2", "4", "Box.stl"], branch_kind='FILE')
+        self.assertEqual(result, {'FINISHED'}, "\n".join(run.log()))
+        self.assertEqual(written_files(self.tmp), ["2/4/Box.stl"])
+        self.assertTrue(any("Batch" in line for line in run.log()))
+
+    def test_a_direct_file_does_not_start_the_worker(self):
+        self.two_levels()
+        run = ExportRun(branch=[self.top(), "Plain.stl"], branch_kind='FILE')
+        context = ContextProxy()
+        result = run.invoke(context, None)
+        self.assertIsNone(run.process)
+        self.assertEqual(run.drive(context, result), {'FINISHED'})
+        self.assertEqual(written_files(self.tmp), ["Plain.stl"])
+
+    def test_nothing_in_the_branch(self):
+        self.two_levels()
+        result, run = run_export(branch=[self.top(), "9"])
+        self.assertEqual(result, {'CANCELLED'})
+        self.assertEqual(written_files(self.tmp), [])
+        self.assertIn("Nothing to export", run.reports[-1][1])
+
+    def test_scripted_branch_export(self):
+        self.two_levels()
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(bpy.ops.export_scene.batch_stl_multi(branch=json.dumps([self.top(), "2"])), {'FINISHED'})
+        self.assertEqual(written_files(self.tmp), ["2/3/Box.stl", "2/4/Box.stl"])
+
+    def test_the_worker_builds_only_the_objects_of_the_branch(self):
+        make_object("Lid", group=make_gn_group())
+        make_object("Box", group=bpy.data.node_groups["GN"])
+        preset = make_preset()
+        override(preset.nodegroups, "Size", "FLOAT", "\\1", "\\2")
+        for c in preset.collections: ce.targets.sync_collection_objects(c)
+        top = self.top()
+        targets = list(ce.targets.iter_export_objects(bpy.context.scene, preset))
+        batches, counts = ce.targets.branch_batches(preset, ce.targets.group_by_signature(targets), self.tmp, self.tmp,
+                                                    ce.targets.branch_matcher([top, "2", "Lid.stl"], 'FILE'))
+        self.assertEqual([[item[2].name for item in items] for _ovrs, items in batches.values()], [["Lid"]])
+        self.assertEqual(list(counts.values()), [1])
+        result, run = run_export(branch=[top, "2", "Lid.stl"], branch_kind='FILE')
+        self.assertEqual(result, {'FINISHED'}, "\n".join(run.log()))
+        self.assertEqual(written_files(self.tmp), ["2/Lid.stl"])
+
+    def test_an_export_keeps_the_open_tab(self):
+        make_object("Plain", mesh=cube_mesh())
+        make_preset()
+        wm = bpy.context.window_manager
+        for tab in ('TREE', 'LOG'):
+            wm.batch_stl_info_tab = tab
+            self.assertEqual(run_export()[0], {'FINISHED'})
+            self.assertEqual(wm.batch_stl_info_tab, tab)
+
+    def shift_click(self, *path):
+        """The files Shift on a file's button writes (path: its names below the root)."""
+        for name in written_files(self.tmp): os.remove(os.path.join(self.tmp, name))
+        run, context = ExportRun(branch=[self.top(), *path], branch_kind='FILE'), ContextProxy()
+        self.assertEqual(run.drive(context, run.invoke(context, types.SimpleNamespace(shift=True))), {'FINISHED'}, run.reports)
+        return written_files(self.tmp)
+
+    def test_shift_on_a_file_with_one_name_everywhere(self):
+        self.two_levels()
+        make_object("Lid", group=bpy.data.node_groups["GN"])
+        self.assertEqual(self.shift_click("1", "3", "Box.stl"), ["1/3/Box.stl", "1/4/Box.stl", "2/3/Box.stl", "2/4/Box.stl"])
+
+    def test_shift_on_a_file_does_not_depend_on_its_name(self):
+        """The size names the folder and the file, Count only the file: the counterpart has the same Count."""
+        make_object("Box", group=make_gn_group())
+        make_object("Lid", group=bpy.data.node_groups["GN"])
+        preset = make_preset()
+        size = override(preset.nodegroups, "Word", "STRING", "\\big", "\\small")
+        for value, tag in zip(size.values, ("huge", "x_*")): value.use_tag, value.tag = True, tag
+        override(preset.nodegroups, "Count", "INT", "_3", "_4")
+        ce.targets.sync_collection_objects(preset.collections[0])
+        next(o for o in preset.collections[0].objects if o.name == "Box").export_name = "my part"
+        files = sorted(planned_paths())
+        big = [f for f in files if f.startswith("big/my")]
+        self.assertEqual((len(files), len(big)), (8, 2), files)
+        for name in big:
+            small, = (f for f in files if f.startswith("small/my") and f[-5:] == name[-5:])
+            self.assertNotEqual(small.split("/")[1], name.split("/")[1])
+            self.assertEqual(self.shift_click(*name.split("/")), [name, small])
+
+    def test_shift_on_a_file_without_counterparts(self):
+        make_object("Box", group=make_gn_group())
+        override(make_preset().nodegroups, "Count", "INT", "_3", "_4")
+        self.assertEqual(self.shift_click("Box_3.stl"), ["Box_3.stl"])
