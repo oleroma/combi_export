@@ -14,7 +14,7 @@ from unittest import mock
 
 import bpy
 import combi_export as ce
-from helpers import (BlenderTestCase, ContextProxy, ExportRun, cube_mesh, get_collection, make_gn_group,
+from helpers import (BlenderTestCase, ContextProxy, ExportRun, add_support_marks, cube_mesh, get_collection, make_gn_group,
                      make_instancing_group, make_object, make_preset, override, planned_paths, read_stl, run_export,
                      stl_bounds, write_job, written_files)
 
@@ -323,6 +323,21 @@ class WorkerExportTests(BlenderTestCase):
         for path, tris in (("2/Inst.stl", 10 * 12), ("3/Inst.stl", 10 * 20)):
             self.assertEqual(len(read_stl(os.path.join(self.tmp, path))[1]), tris, path)
         self.assertTrue(bpy.data.objects["Inst"].hide_get())
+
+    def test_worker_saves_support_marks(self):
+        """Marks made by the node tree, a different one in each variant."""
+        group = make_instancing_group(count=1)
+        add_support_marks(group, "Instance", 0).name = "Marks"
+        make_object("Inst", group=group)
+        preset = make_preset()
+        override(preset.nodegroups, "Value", "INT", "\\0", "\\1", "\\2", group="Inst", node="Marks [STORE_NAMED_ATTRIBUTE]")
+        self.assertEqual(sorted(planned_paths()), ["0/Inst.stl", "1/Inst.stl", "2/Inst.stl"])
+        result, run = run_export()
+        self.assertEqual(result, {'FINISHED'}, "\n".join(run.log()))
+        for value in (0, 1, 2):
+            header, recs = read_stl(os.path.join(self.tmp, f"{value}/Inst.stl"))
+            self.assertEqual(header, ce.stl.MARKED_STL_HEADER)
+            self.assertEqual(recs["attr"].tolist(), [value] * 12)
 
     def test_scripted_export_waits_for_the_worker(self):
         """bpy.ops runs execute(): the export is done when the call returns, with its log printed; errors raise."""

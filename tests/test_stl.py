@@ -6,7 +6,7 @@ import numpy as np
 
 import bpy
 import combi_export as ce
-from helpers import BlenderTestCase, cube_mesh, get_collection, make_instancing_group, make_object, read_stl
+from helpers import BlenderTestCase, add_support_marks, cube_mesh, get_collection, make_instancing_group, make_object, read_stl
 
 
 class STLWriterTests(BlenderTestCase):
@@ -53,6 +53,52 @@ class STLWriterTests(BlenderTestCase):
                 written = np.concatenate([recs["v0"], recs["v1"], recs["v2"]])
                 np.testing.assert_allclose(np.sort(np.unique(written.round(4), axis=0), axis=0), np.sort(world.round(4), axis=0), atol=1e-4)
                 self.assertNormalsMatchGeometry(recs, np.array(ob.matrix_world.translation, dtype=np.float32))
+
+    def test_support_marks_are_saved_in_the_triangles(self):
+        ob = make_object("Cube", mesh=cube_mesh())
+        ob.scale = (-1, 1, 1)  # mirrored: the corners are written in another order, the triangles are not
+        plain, _ = self.write(ob, "plain.stl")
+        marks = ob.data.attributes.new("orca_support", 'INT', 'FACE')
+        header, recs = read_stl(self.write(ob, "none.stl")[0])
+        self.assertEqual((len(header), header), (80, ce.stl.MARKED_STL_HEADER), "no mark set, but saved")
+        self.assertFalse(recs["attr"].any())
+        for face, value in ((0, 1), (1, 2), (2, 7)): marks.data[face].value = value
+        recs = read_stl(self.write(ob, "marked.stl")[0])[1]
+        ob.data.calc_loop_triangles()
+        self.assertEqual(recs["attr"].tolist(), [{0: 1, 1: 2}.get(t.polygon_index, 0) for t in ob.data.loop_triangles])
+        before = read_stl(plain)[1]
+        for field in ("normals", "v0", "v1", "v2"): np.testing.assert_array_equal(recs[field], before[field])
+
+    def test_unusable_support_attribute_is_not_saved(self):
+        ob = make_object("Cube", mesh=cube_mesh())
+        ob.data.attributes.new("orca_support", 'INT', 'POINT').data[0].value = 1
+        header, recs = read_stl(self.write(ob)[0])
+        self.assertEqual(header, ce.stl.STL_HEADER)
+        self.assertFalse(recs["attr"].any())
+
+    def test_every_number_type_of_support_marks_is_saved(self):
+        for data_type, values, expected in (("INT", (1, 2, 3, -1), [1, 2, 0, 0]), ("INT8", (1, 2, 3, -1), [1, 2, 0, 0]),
+                                            ("BOOLEAN", (True, False, True, False), [1, 0, 1, 0]),
+                                            ("FLOAT", (1.0, 2.0, 65537.0, math.nan), [1, 2, 0, 0])):
+            with self.subTest(data_type):
+                ob = make_object(data_type, mesh=cube_mesh())
+                marks = ob.data.attributes.new("orca_support", data_type, 'FACE')
+                for face, value in enumerate(values): marks.data[face].value = value
+                header, recs = read_stl(self.write(ob, f"{data_type}.stl")[0])
+                self.assertEqual(header, ce.stl.MARKED_STL_HEADER)
+                self.assertEqual(recs["attr"].tolist(), [v for v in expected + [0, 0] for _ in range(2)])
+
+    def test_support_marks_of_instances_are_saved(self):
+        """Also when all of them are 0: the header still says that the marks are in the file."""
+        group = make_instancing_group(count=3)
+        store = add_support_marks(group, "Instance", 2)
+        ob = make_object("Inst", group=group)
+        for value in (2, 0):
+            with self.subTest(value):
+                store.inputs["Value"].default_value = value
+                header, recs = read_stl(self.write(ob, f"{value}.stl")[0])
+                self.assertEqual(header, ce.stl.MARKED_STL_HEADER)
+                self.assertEqual(recs["attr"].tolist(), [value] * 3 * 12)
 
     def test_empty_mesh_writes_nothing(self):
         ob = make_object("Empty", mesh=bpy.data.meshes.new("empty"))

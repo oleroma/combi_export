@@ -82,6 +82,20 @@ def make_instancing_group(name="Inst", count=10):
     return ng
 
 
+def add_support_marks(group, input_name, value):
+    """Store `value` as the face attribute orca_support on the mesh going into the group's only link to an `input_name`
+    socket. Returns the Store Named Attribute node."""
+    link, = (l for l in group.links if l.to_socket.name == input_name)
+    source, target = link.from_socket, link.to_socket
+    store = group.nodes.new("GeometryNodeStoreNamedAttribute")
+    store.data_type, store.domain = 'INT', 'FACE'
+    store.inputs["Name"].default_value = "orca_support"
+    store.inputs["Value"].default_value = value
+    group.links.new(source, store.inputs["Geometry"])
+    group.links.new(store.outputs["Geometry"], target)
+    return store
+
+
 def get_collection(name, parent=None):
     col = bpy.data.collections.get(name)
     if col is None:
