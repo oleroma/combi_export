@@ -31,9 +31,9 @@ def build_rich_preset():
     box, lid = col.objects
     lid.export = False
     box.export_name, box.tag, box.sub_path = "Base", "t", "b"
-    override(preset.nodegroups, "Size", "FLOAT", "\\0:0.5:3", group_naming="\\G")
-    override(col.nodegroups, "Mode", "MENU", "_*")
-    override(box.nodegroups, "Word", "STRING", "\\B\\x", "_{a, b}")
+    override(preset.nodegroups, "Size", "FLOAT", "0:0.5:3\\*", group_naming="\\G")
+    override(col.nodegroups, "Mode", "MENU", "*|*")
+    override(box.nodegroups, "Word", "STRING", "x\\B\\*", "{a, b}|*")
     override(box.nodegroups, "Vertices X", "INT", "4", node="Cube [MESH_PRIMITIVE_CUBE]")
     make_object("Spare", collection="Spares", group=group)
     spares = preset.collections.add()
@@ -58,7 +58,7 @@ class JsonTests(BlenderTestCase):
         """They apply to every preset: without them the imported presets would write other files."""
         build_rich_preset()
         scene = bpy.context.scene
-        override(scene.batch_stl_global_nodegroups, "Count", "INT", "\\1", "\\2", group_naming="\\G")
+        override(scene.batch_stl_global_nodegroups, "Count", "INT", "1\\*", "2\\*", group_naming="\\G")
         scene.batch_stl_root_dir = "//out/"
         paths, global_ngs = planned_paths(), [ce.data.copy_ng_to_dict(ng) for ng in scene.batch_stl_global_nodegroups]
         path = os.path.join(self.tmp, "setup.json")
@@ -67,7 +67,7 @@ class JsonTests(BlenderTestCase):
         def reset():
             scene.batch_stl_presets.clear()
             scene.batch_stl_global_nodegroups.clear()
-            override(scene.batch_stl_global_nodegroups, "Size", "FLOAT", "\\9")
+            override(scene.batch_stl_global_nodegroups, "Size", "FLOAT", "9\\*")
             scene.batch_stl_root_dir = self.tmp
         reset()
         self.assertEqual(bpy.ops.batch_stl.import_presets_json(filepath=path), {'FINISHED'})
@@ -93,7 +93,7 @@ class JsonTests(BlenderTestCase):
     def test_invalid_files_change_nothing(self):
         build_rich_preset()
         scene = bpy.context.scene
-        override(scene.batch_stl_global_nodegroups, "Count", "INT", "\\1", "\\2")
+        override(scene.batch_stl_global_nodegroups, "Count", "INT", "1\\*", "2\\*")
         def state(): return preset_dicts(), [ce.data.copy_ng_to_dict(ng) for ng in scene.batch_stl_global_nodegroups], scene.batch_stl_root_dir
         before = state()
         for content in ({"name": "not a list"}, [{"name": "fine"}, 5],
@@ -125,7 +125,7 @@ class JsonTests(BlenderTestCase):
         ce.data.paste_preset_from_dict(preset, data)
         inputs = preset.nodegroups[0].nodes[0].inputs
         # The tag 'lid' replaced the value in the file name; the value itself stays, written first
-        self.assertEqual([ce.fields.value_expr(i.values[0], i.override_type) for i in inputs], ["\\5", "\\0.5:0.25:3", "False_lid"])
+        self.assertEqual([ce.fields.value_expr(i.values[0], i.override_type) for i in inputs], ["5\\*", "0.5:0.25:3\\*", "False|lid"])
         self.assertEqual(inputs["Flag"].values[0].value_menu, "False")
 
     def test_earlier_field_syntax(self):
@@ -135,7 +135,7 @@ class JsonTests(BlenderTestCase):
             {"name": "<Modifier Interface>", "inputs": [{"name": "Size", "override_type": "FLOAT", "values": [value]}]}]}]}
         preset = bpy.context.scene.batch_stl_presets.add()
         ce.data.paste_preset_from_dict(preset, data)
-        self.assertEqual(ce.fields.value_expr(preset.nodegroups[0].nodes[0].inputs[0].values[0], "FLOAT"), "\\B\\15\\_x_15")
+        self.assertEqual(ce.fields.value_expr(preset.nodegroups[0].nodes[0].inputs[0].values[0], "FLOAT"), "15\\B\\*|x_*")
 
 
     def test_version_3_file_unticks_what_the_view_layer_skips(self):
@@ -175,7 +175,7 @@ class SavedJsonTests(BlenderTestCase):
         build_rich_preset()
         scene = bpy.context.scene
         self.assertTrue(scene.batch_stl_save_json)
-        override(scene.batch_stl_global_nodegroups, "Count", "INT", "\\1", "\\2")
+        override(scene.batch_stl_global_nodegroups, "Count", "INT", "1\\*", "2\\*")
         self.save()
         with open(self.saved_json(), encoding="utf-8") as f: data = json.load(f)
         self.assertEqual(data["presets"], preset_dicts())
@@ -271,7 +271,7 @@ class SavedJsonTests(BlenderTestCase):
         make_object("Box", group=group)
         make_object("Lid", group=group)
         preset = make_preset("Main")
-        override(preset.nodegroups, "Size", "FLOAT", "\\1", "\\2")
+        override(preset.nodegroups, "Size", "FLOAT", "1\\*", "2\\*")
         make_preset("Second")
         scene = bpy.context.scene
         for c in preset.collections: ce.targets.sync_collection_objects(c)
@@ -299,7 +299,7 @@ class ClipboardAndMoveTests(BlenderTestCase):
         make_object("Box", group=make_gn_group())
         make_object("Lid", collection="Lids")
         preset = make_preset(collections=("Parts", "Lids"))
-        override(preset.nodegroups, "Size", "FLOAT", "\\1", "\\2")
+        override(preset.nodegroups, "Size", "FLOAT", "1\\*", "2\\*")
         group = ce.data.copy_ng_to_dict(preset.nodegroups[0])
         bpy.ops.batch_stl.table_action(action='MOVE_GROUP_DOWN', is_preset=True, ng_idx=0, shift_pressed=True)
         self.assertEqual(len(preset.nodegroups), 0)
@@ -309,7 +309,7 @@ class ClipboardAndMoveTests(BlenderTestCase):
         make_object("Box", group=make_gn_group())
         preset = make_preset()
         col = preset.collections[0]
-        override(col.objects[0].nodegroups, "Size", "FLOAT", "\\1", "\\2")
+        override(col.objects[0].nodegroups, "Size", "FLOAT", "1\\*", "2\\*")
         group = ce.data.copy_ng_to_dict(col.objects[0].nodegroups[0])
         bpy.ops.batch_stl.table_action(action='MOVE_GROUP_UP', ng_idx=0, shift_pressed=True)
         self.assertEqual(len(col.objects[0].nodegroups), 0)
@@ -324,15 +324,15 @@ class ClipboardAndMoveTests(BlenderTestCase):
         make_object("Box", group=make_gn_group())
         preset = make_preset()
         col = preset.collections[0]
-        override(preset.nodegroups, "Size", "FLOAT", "\\1", "\\2")
-        override(col.nodegroups, "Count", "INT", "\\3")
+        override(preset.nodegroups, "Size", "FLOAT", "1\\*", "2\\*")
+        override(col.nodegroups, "Count", "INT", "3\\*")
         override(col.nodegroups, "Vertices Y", "INT", "4", node="Cube [MESH_PRIMITIVE_CUBE]")
         self.move('MOVE_GROUP_UP', is_collection=True)
         self.assertEqual(len(col.nodegroups), 0)
         group, = preset.nodegroups
         self.assertEqual(group.group_name, "GN")
         self.assertEqual([[i.name for i in n.inputs] for n in group.nodes], [["Size", "Count"], ["Vertices Y"]])
-        self.assertEqual([v.expr for v in group.nodes[0].inputs["Count"].values], ["\\3"])
+        self.assertEqual([v.expr for v in group.nodes[0].inputs["Count"].values], ["3\\*"])
 
     def test_group_that_cannot_join_stays(self):
         """The same input on both levels, or another naming: nothing moves, to none of the collections."""
@@ -341,7 +341,7 @@ class ClipboardAndMoveTests(BlenderTestCase):
         for case in ("input", "naming"):
             with self.subTest(case):
                 preset = make_preset(collections=("Parts", "Lids"))
-                override(preset.nodegroups, "Size", "FLOAT", "\\1", "\\2")
+                override(preset.nodegroups, "Size", "FLOAT", "1\\*", "2\\*")
                 lids = preset.collections[1].nodegroups
                 if case == "input": override(lids, "Size", "FLOAT", "5")
                 else: override(lids, "Count", "INT", "5", group_naming="\\X")
@@ -366,7 +366,7 @@ class MigrationTests(BlenderTestCase):
         scene = bpy.context.scene
         make_object("Box", group=make_gn_group())
         preset = make_preset()
-        val = override(preset.nodegroups, "Count", "INT", "\\1").values[0]
+        val = override(preset.nodegroups, "Count", "INT", "1\\*").values[0]
         # Stored as an unversioned (v1.0.0) scene: a typed int, one tag for folder and file name, an ID pointer, UI state
         with ce.common.raw_edits():
             val.value_string, val.dir_tag, val.tag, val.use_tag = "", "", "B_", True
@@ -403,7 +403,7 @@ class MigrationTests(BlenderTestCase):
         make_gn_group()
         scripted = bpy.data.scenes.new("Scripted")
         preset = scripted.batch_stl_presets.add()
-        override(preset.nodegroups, "Size", "FLOAT", "\\B\\15\\_x_15")
+        override(preset.nodegroups, "Size", "FLOAT", "15\\B\\*|x_*")
         path = os.path.join(self.tmp, "scripted.blend")
         bpy.ops.wm.save_as_mainfile(filepath=path)
         bpy.ops.wm.open_mainfile(filepath=path)
@@ -413,7 +413,7 @@ class MigrationTests(BlenderTestCase):
     def test_scene_filled_by_a_script_survives_a_reload_of_the_addon(self):
         make_gn_group()
         preset = bpy.data.scenes.new("Scripted").batch_stl_presets.add()
-        override(preset.nodegroups, "Size", "FLOAT", "\\B\\15\\_x_15")
+        override(preset.nodegroups, "Size", "FLOAT", "15\\B\\*|x_*")
         ce.unregister()
         ce.register()
         val = bpy.data.scenes["Scripted"].batch_stl_presets[0].nodegroups[0].nodes[0].inputs[0].values[0]
@@ -462,7 +462,7 @@ class MigrationTests(BlenderTestCase):
         scene = bpy.context.scene
         scene.name = "Old"
         make_object("Box", group=make_gn_group())
-        val = override(make_preset().nodegroups, "Count", "INT", "\\1").values[0]
+        val = override(make_preset().nodegroups, "Count", "INT", "1\\*").values[0]
         with ce.common.raw_edits():
             val.value_string, val.dir_tag, val.tag, val.use_tag = "", "", "B_", True
         val["value_int"] = 7

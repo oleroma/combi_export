@@ -7,7 +7,7 @@ Set up where each collection and object goes, name the files with tags, and let 
 - **Fast STL writer.** Meshes are read straight into NumPy buffers, transformed in bulk and streamed to binary STL. Objects with hundreds of thousands of triangles take milliseconds. Unrealized Geometry Nodes instances are exported with the object's own mesh.
 - **Presets, collections, objects.** Each preset has a root sub-folder and a list of collections. A collection can have its own sub-folder and filename tag, and individual objects can be switched off or renamed for export.
 - **Parameter overrides and sweeps.** Override or sweep inputs of a modifier's Geometry Nodes interface or of nodes inside a node tree, at any level: Global, Preset, Collection or Object. A more specific level replaces the inherited value; several values on one level become variants.
-- **Variant syntax.** Type `0:0.5:5` for a range, `{a, b, c}` for a string list, or `*` for every menu item or `True` / `False`. Put the value in a folder (`\15`), in the file name (`_15`) or both.
+- **Variant syntax.** Type `0:0.5:5` for a range, `{a, b, c}` for a string list, or `*` for every menu item or `True` / `False`. Put the value in a folder (`15\*`), in the file name (`15|*`) or both.
 - **Branch merging.** Attach an override to one branch of the folder tree (for example only the `B` variants) instead of multiplying every combination.
 - **Directory tree preview.** See every file that will be written, with variant counts per preset, collection and object. Paths that would be written twice are highlighted, and an export with a clash stops before it writes anything.
 - **Stays responsive.** Exports without overrides run in the current session and write a few objects per timer tick. Exports with overrides or sweeps run in a **background Blender process**, so your scene is never modified and the undo stack stays clean. Each preset has its own live console, progress bar and Cancel button.
@@ -23,7 +23,7 @@ Set up where each collection and object goes, name the files with tags, and let 
 5. In **Objects**, tick the objects to include.
 6. Press the export button at the start of the preset row.
 
-To make variants, use the override button on the Global, Preset, Collection or Object level. Add a node group, a node and an input, then type a value or a sweep such as `\0:0.5:5` (a folder per value) or `_*` (every menu item in the file name).
+To make variants, use the override button on the Global, Preset, Collection or Object level. Add a node group, a node and an input, then type a value or a sweep such as `0:0.5:5\*` (a folder per value) or `*|*` (every menu item in the file name).
 
 ## Example
 

@@ -23,7 +23,7 @@ class BlenderTestCase(unittest.TestCase):
     def setUp(self):
         bpy.ops.wm.read_factory_settings(use_empty=True)
         ce.operators._clipboard.update(preset=None, collection=None, nodegroup=None)
-        for cache in (ce.fields._compose_memo, ce.nodes._socket_menu_memo, ce.headless._reported_failures, ce.props._expr_edits):
+        for cache in (ce.nodes._socket_menu_memo, ce.headless._reported_failures, ce.props._expr_edits):
             cache.clear()
         self.tmp = tempfile.mkdtemp(prefix="combi_test_")
         self.addCleanup(shutil.rmtree, self.tmp, True)

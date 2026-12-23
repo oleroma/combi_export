@@ -38,7 +38,7 @@ class StandbyTests(BlenderTestCase):
         """With a standby worker ready, the export hands it the job instead of starting a worker: the same files, and a
         new standby is started once the export is done."""
         make_object("Box", group=make_gn_group())
-        override(make_preset().nodegroups, "Size", "FLOAT", "\\1", "\\2")
+        override(make_preset().nodegroups, "Size", "FLOAT", "1\\*", "2\\*")
         expected = sorted(planned_paths())
         with self.enabled():
             ce.standby.ensure_standby()

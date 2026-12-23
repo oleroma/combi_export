@@ -262,7 +262,7 @@ class RefusalTests(BlenderTestCase):
         self.assertRefused("written more than once")
 
     def test_invalid_value(self):
-        inp = override(self.preset.nodegroups, "Size", "FLOAT", "\\1")
+        inp = override(self.preset.nodegroups, "Size", "FLOAT", "1\\*")
         with ce.common.raw_edits(): inp.values[0].value_string = "x"
         self.assertRefused("Improper setup")
 
@@ -354,8 +354,8 @@ class WorkerExportTests(BlenderTestCase):
         make_object("Plain", mesh=cube_mesh())
         preset = make_preset()
         scene = bpy.context.scene
-        override(scene.batch_stl_global_nodegroups, "Mode", "MENU", "\\A", "\\B")
-        override(preset.nodegroups, "Size", "FLOAT", "\\A\\3")
+        override(scene.batch_stl_global_nodegroups, "Mode", "MENU", "A\\*", "B\\*")
+        override(preset.nodegroups, "Size", "FLOAT", "3\\A\\*")
         override(preset.collections[0].nodegroups, "Vertices X", "INT", "4", node="Cube [MESH_PRIMITIVE_CUBE]")
         expected = sorted(planned_paths())
         self.assertEqual(expected, ["A/3/Box.stl", "B/Box.stl", "Plain.stl"])
@@ -394,7 +394,7 @@ class WorkerExportTests(BlenderTestCase):
     def test_worker_writes_instances_of_eye_hidden_objects(self):
         make_object("Inst", group=make_instancing_group(count=10)).hide_set(True)
         preset = make_preset()
-        override(preset.nodegroups, "Vertices X", "INT", "\\2", "\\3", group="Inst", node="Cube [MESH_PRIMITIVE_CUBE]")
+        override(preset.nodegroups, "Vertices X", "INT", "2\\*", "3\\*", group="Inst", node="Cube [MESH_PRIMITIVE_CUBE]")
         self.assertEqual(sorted(planned_paths()), ["2/Inst.stl", "3/Inst.stl"])
         result, run = run_export()
         self.assertEqual(result, {'FINISHED'}, "\n".join(run.log()))
@@ -409,7 +409,7 @@ class WorkerExportTests(BlenderTestCase):
         add_support_marks(group, "Instance", 0).name = "Marks"
         make_object("Inst", group=group)
         preset = make_preset()
-        override(preset.nodegroups, "Value", "INT", "\\0", "\\1", "\\2", group="Inst", node="Marks [STORE_NAMED_ATTRIBUTE]")
+        override(preset.nodegroups, "Value", "INT", "0\\*", "1\\*", "2\\*", group="Inst", node="Marks [STORE_NAMED_ATTRIBUTE]")
         self.assertEqual(sorted(planned_paths()), ["0/Inst.stl", "1/Inst.stl", "2/Inst.stl"])
         result, run = run_export()
         self.assertEqual(result, {'FINISHED'}, "\n".join(run.log()))
@@ -423,7 +423,7 @@ class WorkerExportTests(BlenderTestCase):
         make_object("Box", group=make_gn_group())
         make_object("Plain", mesh=cube_mesh())
         preset = make_preset()
-        override(preset.nodegroups, "Size", "FLOAT", "\\1", "\\2")
+        override(preset.nodegroups, "Size", "FLOAT", "1\\*", "2\\*")
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
             self.assertEqual(bpy.ops.export_scene.batch_stl_multi(), {'FINISHED'})
@@ -440,7 +440,7 @@ class WorkerExportTests(BlenderTestCase):
         starts it."""
         make_object("Box", group=make_gn_group())
         make_object("Plain", mesh=cube_mesh())
-        override(make_preset().nodegroups, "Size", "FLOAT", "\\1", "\\2")
+        override(make_preset().nodegroups, "Size", "FLOAT", "1\\*", "2\\*")
         run, context = ExportRun(), ContextProxy()
         run.direct_budget = 0
         result = run.invoke(context, None)
@@ -454,7 +454,7 @@ class WorkerExportTests(BlenderTestCase):
     def test_worker_crash_still_writes_the_direct_objects(self):
         for name in "AB": make_object(name, mesh=cube_mesh())
         make_object("Box", group=make_gn_group())
-        override(make_preset().nodegroups, "Size", "FLOAT", "\\1", "\\2")
+        override(make_preset().nodegroups, "Size", "FLOAT", "1\\*", "2\\*")
         crashed = FakeProcess(returncode=1)
         run, context = ExportRun(), ContextProxy()
         run.direct_budget = 0
@@ -472,7 +472,7 @@ class WorkerExportTests(BlenderTestCase):
         """E.g. a full disk: an error, no temp folder, and the preset can be exported again."""
         make_object("Box", group=make_gn_group())
         preset = make_preset()
-        override(preset.nodegroups, "Size", "FLOAT", "\\1", "\\2")
+        override(preset.nodegroups, "Size", "FLOAT", "1\\*", "2\\*")
         run, folder = ExportRun(), os.path.join(self.tmp, "temp")
         os.makedirs(folder)
         with mock.patch.object(ce.export_operator.tempfile, "mkdtemp", return_value=folder), \
@@ -504,8 +504,8 @@ class WorkerExportTests(BlenderTestCase):
         from counting for the export, unless there are more than KEEP_VARIANTS."""
         make_object("Box", group=make_gn_group())
         preset = make_preset()
-        override(bpy.context.scene.batch_stl_global_nodegroups, "Mode", "MENU", "\\A", "\\B")
-        override(preset.nodegroups, "Size", "FLOAT", "\\A\\3")
+        override(bpy.context.scene.batch_stl_global_nodegroups, "Mode", "MENU", "A\\*", "B\\*")
+        override(preset.nodegroups, "Size", "FLOAT", "3\\A\\*")
         expected = sorted(planned_paths())
         self.assertEqual(expected, ["A/3/Box.stl", "B/Box.stl"])
         generate = ce.engine.generate_named_combinations
@@ -529,11 +529,11 @@ class WorkerExportTests(BlenderTestCase):
     def test_worker_exports_the_preset_of_the_job_scene(self):
         """Not the one of the context's scene (in the worker: the saved file's first window), here 'Main'."""
         make_object("Box", group=make_gn_group())
-        override(make_preset("Main").nodegroups, "Size", "FLOAT", "\\1", "\\2")
+        override(make_preset("Main").nodegroups, "Size", "FLOAT", "1\\*", "2\\*")
         second = bpy.data.scenes.new("Second")
         second.collection.children.link(bpy.data.collections["Parts"])
         other = make_preset("Other", scene=second)
-        override(other.nodegroups, "Size", "FLOAT", "\\5", "\\6")
+        override(other.nodegroups, "Size", "FLOAT", "5\\*", "6\\*")
         job, root = os.path.join(self.tmp, "job.json"), os.path.join(self.tmp, "out")
         write_job(job, other, root)
         code, out = self.run_worker(job)
@@ -558,7 +558,7 @@ class WorkerExportTests(BlenderTestCase):
         context's view layer only."""
         make_object("Box", group=make_gn_group())
         preset = make_preset()
-        override(preset.nodegroups, "Size", "FLOAT", "\\1", "\\2")
+        override(preset.nodegroups, "Size", "FLOAT", "1\\*", "2\\*")
         job_layer = bpy.context.scene.view_layers.new("Job")
         bpy.context.view_layer.layer_collection.children["Parts"].exclude = True
         job, root = os.path.join(self.tmp, "job.json"), os.path.join(self.tmp, "out")
@@ -591,7 +591,7 @@ class WorkerExportTests(BlenderTestCase):
         layers["Parts"].exclude = True
         bpy.data.collections["Side"].hide_viewport = True
         preset = make_preset(collections=("Parts", "Side"))
-        override(preset.nodegroups, "Size", "FLOAT", "\\1", "\\2")
+        override(preset.nodegroups, "Size", "FLOAT", "1\\*", "2\\*")
         override(preset.collections[1].nodegroups, "Count", "INT", "3")  # Lid gets a batch of its own
 
         states, isolate = [], ce.headless.isolate_batch
@@ -656,7 +656,7 @@ class WorkerExportTests(BlenderTestCase):
         bpy.context.view_layer.layer_collection.children["Refs"].exclude = True
         make_object("Part", group=reader)
         preset = make_preset()
-        override(preset.nodegroups, "Size", "FLOAT", "\\1", "\\2", group="Reader")
+        override(preset.nodegroups, "Size", "FLOAT", "1\\*", "2\\*", group="Reader")
         job, root = os.path.join(self.tmp, "job.json"), os.path.join(self.tmp, "out")
         write_job(job, preset, root)
         code, out = self.run_worker(job)
@@ -808,8 +808,8 @@ class BranchExportTests(BlenderTestCase):
         make_object("Box", group=make_gn_group())
         make_object("Plain", mesh=cube_mesh())
         preset = make_preset()
-        override(preset.nodegroups, "Size", "FLOAT", "\\1", "\\2")
-        override(preset.nodegroups, "Count", "INT", "\\3", "\\4")
+        override(preset.nodegroups, "Size", "FLOAT", "1\\*", "2\\*")
+        override(preset.nodegroups, "Count", "INT", "3\\*", "4\\*")
         self.assertEqual(sorted(planned_paths()), ["1/3/Box.stl", "1/4/Box.stl", "2/3/Box.stl", "2/4/Box.stl", "Plain.stl"])
         return preset
 
@@ -880,7 +880,7 @@ class BranchExportTests(BlenderTestCase):
         make_object("Lid", group=make_gn_group())
         make_object("Box", group=bpy.data.node_groups["GN"])
         preset = make_preset()
-        override(preset.nodegroups, "Size", "FLOAT", "\\1", "\\2")
+        override(preset.nodegroups, "Size", "FLOAT", "1\\*", "2\\*")
         for c in preset.collections: ce.targets.sync_collection_objects(c)
         top = self.top()
         targets = list(ce.targets.iter_export_objects(bpy.context.scene, preset))
@@ -918,9 +918,9 @@ class BranchExportTests(BlenderTestCase):
         make_object("Box", group=make_gn_group())
         make_object("Lid", group=bpy.data.node_groups["GN"])
         preset = make_preset()
-        size = override(preset.nodegroups, "Word", "STRING", "\\big", "\\small")
+        size = override(preset.nodegroups, "Word", "STRING", "big\\*", "small\\*")
         for value, tag in zip(size.values, ("huge", "x_*")): value.use_tag, value.tag = True, tag
-        override(preset.nodegroups, "Count", "INT", "_3", "_4")
+        override(preset.nodegroups, "Count", "INT", "3|*", "4|*")
         ce.targets.sync_collection_objects(preset.collections[0])
         next(o for o in preset.collections[0].objects if o.name == "Box").export_name = "my part"
         files = sorted(planned_paths())
@@ -933,5 +933,5 @@ class BranchExportTests(BlenderTestCase):
 
     def test_shift_on_a_file_without_counterparts(self):
         make_object("Box", group=make_gn_group())
-        override(make_preset().nodegroups, "Count", "INT", "_3", "_4")
+        override(make_preset().nodegroups, "Count", "INT", "3|*", "4|*")
         self.assertEqual(self.shift_click("Box_3.stl"), ["Box_3.stl"])

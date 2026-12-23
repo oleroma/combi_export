@@ -153,7 +153,7 @@ class WindowTargetTests(BlenderTestCase):
         group = make_gn_group()
         bpy.context.window.scene = self.scene_a
         bpy.data.objects["BoxA"].modifiers.new("GN", "NODES").node_group = group
-        override(self.scene_a.batch_stl_presets[0].nodegroups, "Mode", "MENU", "\\*")
+        override(self.scene_a.batch_stl_presets[0].nodegroups, "Mode", "MENU", "*\\*")
         ce.common.mark_dirty()
         self.rebuild()
         self.assertEqual(ce.common.scene_view(self.scene_a)["stats"]["global"]["exp"], 3)
@@ -226,9 +226,9 @@ class PredictionCacheTests(BlenderTestCase):
         super().setUp()
         make_object("Box", group=make_gn_group())
         preset = make_preset()
-        override(bpy.context.scene.batch_stl_global_nodegroups, "Word", "STRING", "\\A", "\\B")
+        override(bpy.context.scene.batch_stl_global_nodegroups, "Word", "STRING", "A\\*", "B\\*")
         self.entry = preset.collections[0].objects[0]
-        self.size = override(self.entry.nodegroups, "Size", "FLOAT", "\\1", "\\2", group_naming="\\A")
+        self.size = override(self.entry.nodegroups, "Size", "FLOAT", "1\\*", "2\\*", group_naming="\\A")
 
     def draw(self, is_open=True):
         wm = bpy.context.window_manager
@@ -320,7 +320,7 @@ class OverrideButtonTests(BlenderTestCase):
 
     def test_clear_button_removes_every_group_of_its_level_only(self):
         for _panel, _level, nodegroups in self.PANELS:
-            override(nodegroups(self.preset), "Size", "FLOAT", "\\1", "\\2")  # a group with a node, an input and values
+            override(nodegroups(self.preset), "Size", "FLOAT", "1\\*", "2\\*")  # a group with a node, an input and values
             add_group(nodegroups(self.preset), group="Other")
         counts = lambda: [len(nodegroups(self.preset)) for _panel, _level, nodegroups in self.PANELS]
         self.assertEqual(counts(), [2, 2, 2, 2])
