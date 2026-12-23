@@ -150,6 +150,11 @@ class BranchMergeTests(EngineTestCase):
         override(self.col.nodegroups, "Size", "FLOAT", "_B_2_15")
         self.assertPaths(["Box_A_1.stl", "Box_A_2.stl", "Box_B_1.stl", "Box_B_2_15.stl"])
 
+    def test_same_value_in_two_folders(self):
+        """A sweep in one folder and a single value of it in another are different files."""
+        override(self.preset.nodegroups, "Count", "INT", "\\A\\1:1:3", "\\C\\2")
+        self.assertPaths(["A/1/Box.stl", "A/2/Box.stl", "A/3/Box.stl", "C/2/Box.stl"])
+
     def test_dead_block_never_applies(self):
         # X and Y only exist under A, so a block merging into C/X never applies
         override(self.scene.batch_stl_global_nodegroups, "Word", "STRING", "\\A", "\\B", "\\C")

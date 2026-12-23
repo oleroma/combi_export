@@ -1,4 +1,6 @@
 """Stored data: JSON presets, clipboard and tier moves, migrations of older data, .blend round trips, object entries."""
+import contextlib
+import io
 import json
 import os
 
@@ -13,9 +15,8 @@ def preset_dicts(scene=None):
 
 def live_paths(scene, preset):
     """The files a preset wrote before data version 4: the ticked objects that the view layer evaluates."""
-    live = ce.targets.live_collection_names(bpy.context.view_layer)
-    return sorted(f"{bl_obj.name}.stl" for c in preset.collections if bpy.data.collections.get(c.collection_name)
-                  and c.collection_name in live for o in c.objects if o.export
+    live = ce.targets.live_collections(bpy.context.view_layer)
+    return sorted(f"{bl_obj.name}.stl" for c in preset.collections if bpy.data.collections.get(c.collection_name) in live for o in c.objects if o.export
                   for bl_obj in [bpy.data.objects.get(o.name)] if bl_obj and ce.targets.is_object_live(bl_obj, live))
 
 
@@ -201,6 +202,27 @@ class SavedJsonTests(BlenderTestCase):
         self.assertEqual(sorted(f for f in os.listdir(self.tmp) if f.endswith(".json")),
                          ["Grip_V_preset.json", "Other_preset.json"])
 
+    def test_scenes_with_the_same_file_name_get_a_number(self):
+        make_gn_group()
+        make_object("Box")
+        for name in ("Grip V", "Grip_V", "grip v", "Grip_V_2"):
+            make_preset(f"in {name}", scene=bpy.data.scenes.new(name))
+        self.save()
+        saved = {}
+        for path in os.listdir(self.tmp):
+            if path.endswith(".json"):
+                with open(os.path.join(self.tmp, path), encoding="utf-8") as f: saved[path] = json.load(f)["presets"][0]["name"]
+        self.assertEqual(saved, {"Grip_V_preset.json": "in Grip_V", "Grip_V_3_preset.json": "in Grip V",
+                                 "grip_v_4_preset.json": "in grip v", "Grip_V_2_preset.json": "in Grip_V_2"})
+
+    def test_saving_to_another_folder_updates_the_tree(self):
+        self.save()
+        ce.common._ui_cache["is_dirty"] = False
+        self.save("copy", copy=True)
+        self.assertFalse(ce.common._ui_cache["is_dirty"])
+        self.save("moved")
+        self.assertTrue(ce.common._ui_cache["is_dirty"])
+
     def test_new_objects_are_listed_and_saved(self):
         """The object entries are synced before the file is written, so the file and the JSON agree."""
         make_gn_group()
@@ -293,6 +315,40 @@ class ClipboardAndMoveTests(BlenderTestCase):
         self.assertEqual(len(col.objects[0].nodegroups), 0)
         self.assertEqual([ce.data.copy_ng_to_dict(ng) for ng in col.nodegroups], [group])
 
+    def move(self, action, **kwargs):
+        """Shift+Up / Down on the first group of a level."""
+        with contextlib.redirect_stdout(io.StringIO()):  # a refused move warns
+            bpy.ops.batch_stl.table_action(action=action, ng_idx=0, shift_pressed=True, **kwargs)
+
+    def test_moved_group_joins_the_one_that_is_there(self):
+        make_object("Box", group=make_gn_group())
+        preset = make_preset()
+        col = preset.collections[0]
+        override(preset.nodegroups, "Size", "FLOAT", "\\1", "\\2")
+        override(col.nodegroups, "Count", "INT", "\\3")
+        override(col.nodegroups, "Vertices Y", "INT", "4", node="Cube [MESH_PRIMITIVE_CUBE]")
+        self.move('MOVE_GROUP_UP', is_collection=True)
+        self.assertEqual(len(col.nodegroups), 0)
+        group, = preset.nodegroups
+        self.assertEqual(group.group_name, "GN")
+        self.assertEqual([[i.name for i in n.inputs] for n in group.nodes], [["Size", "Count"], ["Vertices Y"]])
+        self.assertEqual([v.expr for v in group.nodes[0].inputs["Count"].values], ["\\3"])
+
+    def test_group_that_cannot_join_stays(self):
+        """The same input on both levels, or another naming: nothing moves, to none of the collections."""
+        make_object("Box", group=make_gn_group())
+        make_object("Lid", collection="Lids")
+        for case in ("input", "naming"):
+            with self.subTest(case):
+                preset = make_preset(collections=("Parts", "Lids"))
+                override(preset.nodegroups, "Size", "FLOAT", "\\1", "\\2")
+                lids = preset.collections[1].nodegroups
+                if case == "input": override(lids, "Size", "FLOAT", "5")
+                else: override(lids, "Count", "INT", "5", group_naming="\\X")
+                before = ce.data.copy_preset_to_dict(preset)
+                self.move('MOVE_GROUP_DOWN', is_preset=True)
+                self.assertEqual(ce.data.copy_preset_to_dict(preset), before)
+
     def test_exporting_preset_cannot_be_removed(self):
         make_object("Box")
         preset = make_preset()
@@ -351,6 +407,15 @@ class MigrationTests(BlenderTestCase):
         path = os.path.join(self.tmp, "scripted.blend")
         bpy.ops.wm.save_as_mainfile(filepath=path)
         bpy.ops.wm.open_mainfile(filepath=path)
+        val = bpy.data.scenes["Scripted"].batch_stl_presets[0].nodegroups[0].nodes[0].inputs[0].values[0]
+        self.assertEqual((val.dir_tag, val.tag), ("B/*", "x_*"))
+
+    def test_scene_filled_by_a_script_survives_a_reload_of_the_addon(self):
+        make_gn_group()
+        preset = bpy.data.scenes.new("Scripted").batch_stl_presets.add()
+        override(preset.nodegroups, "Size", "FLOAT", "\\B\\15\\_x_15")
+        ce.unregister()
+        ce.register()
         val = bpy.data.scenes["Scripted"].batch_stl_presets[0].nodegroups[0].nodes[0].inputs[0].values[0]
         self.assertEqual((val.dir_tag, val.tag), ("B/*", "x_*"))
 

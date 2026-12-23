@@ -32,6 +32,85 @@ class DirectExportTests(BlenderTestCase):
         self.assertIn("BATCH EXPORT COMPLETE", run.log()[-1])
         self.assertFalse(ce.data.get_job(preset).is_exporting)
 
+    def test_missing_files_are_counted_at_the_end(self):
+        make_object("Box", mesh=cube_mesh())
+        make_object("Empty")
+        make_preset(collections=("Parts", "Gone"))
+        os.makedirs(os.path.join(self.tmp, "Box.stl"))  # a folder where the file should go
+        result, run = run_export()
+        self.assertEqual(result, {'FINISHED'})
+        self.assertEqual([level for level, _text in run.reports], ['WARNING'])
+        self.assertIn("3 problems", run.reports[0][1])
+        self.assertIn("BATCH EXPORT COMPLETE", run.log()[-1])
+        self.assertIn("WITH 3 PROBLEMS", run.log()[-1])
+        summary = run.log()[run.log().index("=== 3 PROBLEMS ===") + 1:-1]
+        for line, start in zip(summary, ("SKIPPED (collection not found)", "└─ FAILED", "└─ SKIPPED (no geometry)"), strict=True):
+            self.assertTrue(line.startswith(start), line)
+
+    def test_edit_mode_exports_with_every_modifier(self):
+        """A Boolean is off in Edit Mode, so the worker writes the object, after leaving the mode in its copy."""
+        box, cutter = make_object("Box", mesh=cube_mesh()), make_object("Cutter", "Tools", mesh=cube_mesh("cutter", 0.5))
+        cutter.location.x = 0.5
+        modifier = box.modifiers.new("Boolean", "BOOLEAN")
+        modifier.object = cutter
+        make_preset()
+        run_export()
+        path = os.path.join(self.tmp, "Box.stl")
+        count = len(read_stl(path)[1])
+        self.assertGreater(count, 12)
+        bpy.context.view_layer.objects.active = box
+        for mode in ('EDIT', 'SCULPT'):
+            with self.subTest(mode):
+                os.remove(path)
+                bpy.ops.object.mode_set(mode=mode)
+                result, run = run_export()
+                self.assertEqual((result, run.problems), ({'FINISHED'}, []))
+                self.assertEqual(box.mode, mode)
+                self.assertEqual(len(read_stl(path)[1]), count)
+
+    def test_edit_mode_entered_during_the_export_is_reported(self):
+        run, context, _job = self.start_sliced_export("A")
+        bpy.context.view_layer.objects.active = bpy.data.objects["A"]
+        bpy.ops.object.mode_set(mode='EDIT')
+        self.assertEqual(run.modal(context, TIMER), {'FINISHED'})
+        self.assertEqual(written_files(self.tmp), [])
+        self.assertIn("in Edit Mode", run.problems[0])
+
+    def test_scene_switch_during_the_export(self):
+        """The rest of the queue is still written, from the scene the export was started in."""
+        run, context, _job = self.start_sliced_export()
+        run.modal(context, TIMER)
+        bpy.context.window.scene = bpy.data.scenes.new("Other")
+        result = {'PASS_THROUGH'}
+        while result == {'PASS_THROUGH'}: result = run.modal(context, TIMER)
+        self.assertEqual((result, run.problems), ({'FINISHED'}, []))
+        self.assertEqual(written_files(self.tmp), ["A.stl", "B.stl", "C.stl"])
+
+    def test_deleted_scene_ends_the_export(self):
+        run, context, _job = self.start_sliced_export("AB")
+        old = bpy.context.scene
+        run.modal(context, TIMER)
+        bpy.context.window.scene = bpy.data.scenes.new("Other")
+        bpy.data.scenes.remove(old)
+        self.assertNotEqual(run.modal(context, TIMER), {'PASS_THROUGH'})
+
+    def test_two_exports_leave_the_ui_its_time(self):
+        """Timer events reach every running export: one that was just polled waits for its pause."""
+        run, context, _job = self.start_sliced_export()
+        run.poll_pause = 60.0
+        for _event in range(3): self.assertEqual(run.modal(context, TIMER), {'PASS_THROUGH'})
+        self.assertEqual(written_files(self.tmp), ["A.stl"])
+
+    def test_unticked_collection_does_not_block_the_export(self):
+        make_object("Box", mesh=cube_mesh())
+        make_object("Old", "Parked", mesh=cube_mesh())
+        preset = make_preset(collections=("Parts", "Parked"))
+        preset.collections[1].nodegroups.add().group_name = "Deleted"
+        self.assertEqual(run_export()[0], {'CANCELLED'})
+        preset.collections[1].export = False
+        self.assertEqual(run_export()[0], {'FINISHED'})
+        self.assertEqual(written_files(self.tmp), ["Box.stl"])
+
     def test_the_ticks_decide_not_the_view_layer(self):
         """Every ticked object of a ticked collection is written, whatever the view layer says: objects it does not
         evaluate (excluded or disabled collections, disabled objects) go to the worker, which switches them on in its
@@ -234,8 +313,8 @@ class RelativePathTests(BlenderTestCase):
             files = json.load(f)["exports"]["presets"][0]["files"]
         self.assertEqual(files, sorted(["Box.stl", os.path.join(self.tmp, "y", "Lid.stl")]))
         # and the tree view shows the folder outside the root as a tree of its own
-        tree, duplicates = ce.ui_cache.build_tree_dict(bpy.context)
-        self.assertEqual(tree, {os.path.join(self.tmp, "x"): {"_files": ["Box.stl"]}, os.path.join(self.tmp, "y"): {"_files": ["Lid.stl"]}})
+        tree, duplicates = ce.ui_cache.build_tree_dict(bpy.context.scene)
+        self.assertEqual(tree, {os.path.join(self.tmp, "x"): {ce.ui_cache.FILES_KEY: ["Box.stl"]}, os.path.join(self.tmp, "y"): {ce.ui_cache.FILES_KEY: ["Lid.stl"]}})
         self.assertFalse(duplicates)
 
     def test_root_folder_button(self):
@@ -381,10 +460,37 @@ class WorkerExportTests(BlenderTestCase):
         run.direct_budget = 0
         with mock.patch.object(ce.standby.subprocess, "Popen", return_value=crashed):
             self.assertEqual(run.invoke(context, None), {'RUNNING_MODAL'})
+        # Still a few at a time: the first poll does not write the whole queue
+        self.assertEqual(run.modal(context, TIMER), {'PASS_THROUGH'})
+        self.assertEqual(written_files(self.tmp), ["A.stl"])
         self.assertEqual(run.modal(context, TIMER), {'CANCELLED'})
         self.assertEqual(written_files(self.tmp), ["A.stl", "B.stl"])
         self.assertIn("CRASH DETECTED: Worker exited with code 1", run.log()[-1])
         self.assertFalse(ce.data.get_job(bpy.context.scene.batch_stl_presets[0]).is_exporting)
+
+    def test_failed_snapshot_leaves_nothing_behind(self):
+        """E.g. a full disk: an error, no temp folder, and the preset can be exported again."""
+        make_object("Box", group=make_gn_group())
+        preset = make_preset()
+        override(preset.nodegroups, "Size", "FLOAT", "\\1", "\\2")
+        run, folder = ExportRun(), os.path.join(self.tmp, "temp")
+        os.makedirs(folder)
+        with mock.patch.object(ce.export_operator.tempfile, "mkdtemp", return_value=folder), \
+                mock.patch.object(ce.export_operator, "write_job_file", side_effect=OSError("disk full")):
+            self.assertEqual(run.invoke(ContextProxy(), None), {'CANCELLED'})
+        self.assertIn("disk full", run.reports[0][1])
+        self.assertFalse(os.path.exists(folder))
+        self.assertFalse(ce.data.get_job(preset).is_exporting)
+
+    def test_object_also_linked_to_another_scene_is_exported(self):
+        """Every scene's master collection has the same name: being in another scene's does not make an object live."""
+        box = make_object("Box", collection="Excluded", mesh=cube_mesh())
+        bpy.data.scenes.new("Other").collection.objects.link(box)
+        make_preset(collections=("Excluded",))
+        bpy.context.view_layer.layer_collection.children["Excluded"].exclude = True
+        result, run = run_export()
+        self.assertEqual((result, run.problems), ({'FINISHED'}, []))
+        self.assertEqual(written_files(self.tmp), ["Box.stl"])
 
     def run_worker(self, job):
         """run_headless_export in this process: (exit code, printed output)."""
@@ -624,6 +730,7 @@ class WorkerProtocolTests(BlenderTestCase):
         self.job.is_exporting = True
         run = self.run = ExportRun()
         run.scene_uid, run.preset_uid, run.preset_name = bpy.context.scene.session_uid, self.preset.uid, self.preset.name
+        run.view_layer_name = bpy.context.view_layer.name
         run.export_start_time, run.total_operations, run.current_op, run._timer = time.perf_counter(), 1, 0, None
         folder = tempfile.mkdtemp(prefix="combi_test_worker_")  # not below the export root: written_files lists that
         self.addCleanup(shutil.rmtree, folder, True)
@@ -665,6 +772,14 @@ class WorkerProtocolTests(BlenderTestCase):
         self.assertEqual(written_files(self.tmp), ["Box.stl", "Box2.stl"])
         self.assertNotIn("CRASH", "\n".join(run.log()))
 
+    def test_missing_files_of_the_worker_are_counted(self):
+        self.run.process = FakeProcess()
+        self.feed("P | Parts | Box | Permutation 1/2", "  └─ FAILED (locked): Box.stl | 0.01 s", "  └─ Box2.stl | 0.01 s",
+                  "WARNING: could not set GN > Mode to 'Z'", "BATCH_STL_DONE")
+        self.assertEqual(self.run.modal(ContextProxy(), TIMER), {'FINISHED'})
+        self.assertIn("WITH 2 PROBLEMS", self.run.log()[-1])
+        self.assertEqual(self.run.reports[-1][0], 'WARNING')
+
     def test_worker_that_exits_early_is_a_crash(self):
         self.run.process = FakeProcess(returncode=1)
         self.feed("Traceback (most recent call last):")
@@ -685,7 +800,7 @@ class BranchExportTests(BlenderTestCase):
     name at one depth."""
 
     def top(self):
-        tree, _duplicates = ce.ui_cache.build_tree_dict(bpy.context)
+        tree, _duplicates = ce.ui_cache.build_tree_dict(bpy.context.scene)
         return next(iter(tree))
 
     def two_levels(self):

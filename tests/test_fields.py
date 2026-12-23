@@ -1,4 +1,5 @@
 """The one-field value syntax ('\\B\\15\\_x_15') and the node group / node naming fields ('\\C\\2\\_B')."""
+import itertools
 import unittest
 
 import combi_export as ce
@@ -104,11 +105,21 @@ class RejectionTests(unittest.TestCase):
                  # every step of a sweep differs; numbers are finite
                  ("0:0:5", "FLOAT"), ("\\1:0:3", "INT"), ("0:1e-9:3", "FLOAT"), ("{a, b, a}", "STRING"),
                  ("nan", "FLOAT"), ("inf\\", "FLOAT"), ("-Infinity", "FLOAT"), ("1e999", "FLOAT"), ("0:nan:3", "FLOAT"),
-                 ("1e308:1e308:3", "FLOAT")]
+                 ("1e308:1e308:3", "FLOAT"),
+                 # sockets hold 32 bits
+                 ("2147483648", "INT"), ("-2147483649", "INT"), ("2147483646:1:3", "INT"), ("1e39", "FLOAT"), ("3e38:1e38:2", "FLOAT")]
         for text, override_type in cases:
             with self.subTest(field=text, type=override_type):
                 with self.assertRaises(ValueError):
                     parse(text, override_type, None if override_type != "MENU" else "A", items=MENU if override_type == "MENU" else None)
+
+    def test_largest_numbers(self):
+        for text, override_type in (("2147483647", "INT"), ("-2147483648", "INT"), ("3.4028234e38", "FLOAT")):
+            self.assertEqual(parse(text, override_type)[0]["value_string"], text)
+
+    def test_a_sweep_through_zero_has_no_minus_zero(self):
+        values = ce.fields.number_sweep_values("0.3", "-0.1", "4", "FLOAT")
+        self.assertEqual([ce.naming.value_name(v, "dir") for v in (*values, -0.0)], ["0.3", "0.2", "0.1", "0", "0"])
 
     def test_single_step_sweep_may_have_any_step(self):
         self.assertTrue(parse("\\2:0:1", "FLOAT")[0]["use_sweep"])
@@ -155,6 +166,16 @@ class ComposeTests(unittest.TestCase):
         self.assertRoundTrip("a _big", "STRING", "x")
         self.assertRoundTrip("B\\big", "MENU", "A", MENU)
         self.assertRoundTrip("0:0.5:5\\big", "FLOAT", "1")
+
+    def test_text_with_special_characters(self):
+        norm = lambda t: {k: (v or "*") if v is not None else None for k, v in t.items()}
+        for value, folder, tag in itertools.product(('a\\b', 'a/b', 'a"b', '"', ' a', 'a ', 'a b', 'a _b', '{x}', '\\'),
+                                                    (None, "*", "F/*", "*_mm", "x_*", "F/big"), (None, "*", "t_*", "*_mm", "x", "x_")):
+            with self.subTest(value=value, folder=folder, tag=tag):
+                fields, templates = {"use_sweep": False, "value_string": value}, {"dir": folder, "tag": tag}
+                shown = ce.fields.compose_value_field(fields, templates, "STRING")
+                again = ce.fields.parse_value_field(shown, "STRING", None, fields, None, templates)
+                self.assertEqual((again[0], norm(again[1])), (fields, norm(templates)), shown)
 
     def test_display(self):
         self.assertEqual(ce.fields.compose_value_field({"use_sweep": False, "value_string": "15"}, {"dir": "big", "tag": None}, "INT"), "15\\big")
