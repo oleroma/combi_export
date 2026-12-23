@@ -128,6 +128,38 @@ class STLWriterTests(BlenderTestCase):
         path, _ = self.write(ob)
         self.assertEqual(len(read_stl(path)[1]), 10 * 12)
 
+    def test_objects_that_are_no_mesh_are_written_once(self):
+        """Blender lists the mesh of a text, curve or metaball among its instances too."""
+        def curve():
+            data = bpy.data.curves.new("C", "CURVE")
+            data.dimensions, data.bevel_depth = '3D', 0.1
+            data.splines.new('POLY').points.add(1)
+            data.splines[0].points[1].co = (1, 0, 0, 1)
+            return data
+        def text():
+            data = bpy.data.curves.new("T", "FONT")
+            data.body, data.extrude = "Ab", 0.1
+            return data
+        def ball():
+            data = bpy.data.metaballs.new("M")
+            data.elements.new()
+            return data
+        group = bpy.data.node_groups.new("Pass", "GeometryNodeTree")
+        for in_out in ("INPUT", "OUTPUT"): group.interface.new_socket("Geometry", in_out=in_out, socket_type="NodeSocketGeometry")
+        group.links.new(group.nodes.new("NodeGroupInput").outputs[0], group.nodes.new("NodeGroupOutput").inputs[0])
+        for name, make, nodes in (("curve", curve, None), ("text", text, None), ("text with nodes", text, group), ("ball", ball, None)):
+            with self.subTest(name):
+                ob = bpy.data.objects.new(name, make())
+                get_collection("Parts").objects.link(ob)
+                if nodes: ob.modifiers.new("GN", "NODES").node_group = nodes
+                bpy.context.view_layer.update()
+                path, result = self.write(ob, f"{name}.stl")
+                self.assertEqual(result, path)
+                mesh = ob.evaluated_get(bpy.context.evaluated_depsgraph_get()).to_mesh()
+                mesh.calc_loop_triangles()
+                self.assertGreater(len(mesh.loop_triangles), 0)
+                self.assertEqual(len(read_stl(path)[1]), len(mesh.loop_triangles))
+
     def test_instances_of_an_eye_hidden_object_are_included(self):
         ob = make_object("Inst", group=make_instancing_group(count=10))
         ob.hide_set(True)

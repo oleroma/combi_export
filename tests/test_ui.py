@@ -8,6 +8,7 @@ from unittest import mock
 import bpy
 import combi_export as ce
 from combi_export.common import _ui_cache
+from combi_export.ui_cache import FILES_KEY
 from helpers import BlenderTestCase, add_group, make_gn_group, make_object, make_preset, override
 
 
@@ -22,7 +23,9 @@ class DepsgraphHandlerTests(BlenderTestCase):
 
     def settle(self):
         """The state a UI cache rebuild leaves (its timer never runs in background Blender)."""
-        _ui_cache["objects_state"] = ce.ui_cache.mapped_objects_state(bpy.context.scene)
+        scene = bpy.context.scene
+        view = {"objects_state": ce.ui_cache.mapped_objects_state(scene), "nodes_state": ce.ui_cache.nodes_state(scene)}
+        _ui_cache["views"] = {scene.session_uid: {**ce.common.EMPTY_VIEW, **view}}
         _ui_cache["is_dirty"] = False
 
     def update(self, change):
@@ -85,17 +88,17 @@ class WindowTargetTests(BlenderTestCase):
 
     def tree_files(self):
         def walk(node):
-            yield from node.get("_files", [])
+            yield from node.get(FILES_KEY, [])
             for key, child in node.items():
-                if key != "_files": yield from walk(child)
-        return sorted(walk(_ui_cache["tree"][0]))
+                if key != FILES_KEY: yield from walk(child)
+        return sorted(walk(ce.common.scene_view(bpy.context.scene)["tree"][0]))
 
     def test_the_tree_follows_the_windows_scene(self):
         self.assertEqual(self.tree_files(), ["BoxA.stl"])
         bpy.context.window.scene = self.scene_b
         self.rebuild()
         self.assertEqual(self.tree_files(), ["BoxB.stl"])
-        self.assertEqual(_ui_cache["stats"]["global"]["objs"], 1)
+        self.assertEqual(ce.common.scene_view(bpy.context.scene)["stats"]["global"]["objs"], 1)
         bpy.context.window.scene = self.scene_a
         self.rebuild()
         self.assertEqual(self.tree_files(), ["BoxA.stl"])
@@ -109,12 +112,61 @@ class WindowTargetTests(BlenderTestCase):
         bpy.context.window.view_layer = bare
         self.rebuild()
         self.assertEqual(self.tree_files(), ["BoxA.stl"])
-        self.assertEqual(_ui_cache["stats"]["global"]["objs"], 1)
+        self.assertEqual(ce.common.scene_view(bpy.context.scene)["stats"]["global"]["objs"], 1)
         self.assertIsNone(ce.ui.collection_note(self.scene_a, entry))
         bpy.context.window.view_layer = self.scene_a.view_layers[0]
         self.rebuild()
         self.assertEqual(self.tree_files(), ["BoxA.stl"])
         self.assertIsNone(ce.ui.collection_note(self.scene_a, entry))
+
+    def test_two_windows_show_two_scenes(self):
+        windows = [types.SimpleNamespace(scene=s, view_layer=s.view_layers[0]) for s in (self.scene_a, self.scene_b)]
+        context = types.SimpleNamespace(scene=self.scene_a, view_layer=self.scene_a.view_layers[0],
+                                        window_manager=types.SimpleNamespace(windows=windows))
+        make_object("BoxB2", collection="PartsB")
+        with mock.patch.object(ce.ui_cache, "shown_scenes", lambda _context, shown=ce.ui_cache.shown_scenes: shown(context)):
+            self.rebuild()
+        self.assertEqual([ce.common.scene_view(s)["stats"]["global"]["objs"] for s in (self.scene_a, self.scene_b)], [1, 2])
+
+    def test_failed_rebuild_waits_for_a_change(self):
+        """A rebuild that fails would fail again right away: it is tried again after an edit, or after a pause."""
+        ce.common.mark_dirty()
+        with mock.patch.object(ce.ui_cache, "_rebuild_ui_cache", side_effect=ValueError) as build:
+            for _tick in range(3): ce.ui_cache.rebuild_ui_cache_if_dirty()
+            self.assertEqual(build.call_count, 1)
+            ce.common.mark_dirty()
+            ce.ui_cache.rebuild_ui_cache_if_dirty()
+            self.assertEqual(build.call_count, 2)
+            with mock.patch.object(ce.ui_cache, "RETRY_PAUSE", 0.0): ce.ui_cache.rebuild_ui_cache_if_dirty()
+            self.assertEqual(build.call_count, 3)
+
+    def test_folder_named_like_the_file_list(self):
+        for text in ("_files", "files"):
+            self.scene_a.batch_stl_presets[0].preset_prefix = text
+            make_preset("Second")
+            bpy.context.window_manager.batch_stl_info_global = True
+            self.rebuild()
+            self.assertEqual(self.tree_files(), ["BoxA.stl", "BoxA.stl"])
+            self.scene_a.batch_stl_presets.remove(1)
+
+    def test_new_menu_item_updates_the_counts(self):
+        group = make_gn_group()
+        bpy.context.window.scene = self.scene_a
+        bpy.data.objects["BoxA"].modifiers.new("GN", "NODES").node_group = group
+        override(self.scene_a.batch_stl_presets[0].nodegroups, "Mode", "MENU", "\\*")
+        ce.common.mark_dirty()
+        self.rebuild()
+        self.assertEqual(ce.common.scene_view(self.scene_a)["stats"]["global"]["exp"], 3)
+        group.nodes["Switch"].enum_items.new("D")
+        bpy.context.view_layer.update()
+        self.rebuild()
+        self.assertEqual(ce.common.scene_view(self.scene_a)["stats"]["global"]["exp"], 4)
+        builds = []
+        with mock.patch.object(ce.ui_cache, "_rebuild_ui_cache", lambda: builds.append(1)):
+            group.nodes["Switch"].inputs["A"].default_value = 5.0
+            bpy.context.view_layer.update()
+            ce.ui_cache.rebuild_ui_cache_if_dirty()
+        self.assertEqual(builds, [], "a node edit that changes no count rebuilt the cache")
 
     def test_an_unchanged_window_costs_no_rebuild(self):
         builds, build = [], ce.ui_cache._rebuild_ui_cache
@@ -550,7 +602,7 @@ class TreeExportButtonTests(BlenderTestCase):
         make_object("Box")
         for name in ("P0", "P1", "P2"): make_preset(name)
 
-    TREE = {"R": {"big": {"red": {"_files": ["a.stl"]}}, "_files": ["b.stl"]}}
+    TREE = {"R": {"big": {"red": {ce.ui_cache.FILES_KEY: ["a.stl"]}}, ce.ui_cache.FILES_KEY: ["b.stl"]}}
 
     @staticmethod
     def buttons(tree, preset_index, expanded=()):
@@ -572,7 +624,7 @@ class TreeExportButtonTests(BlenderTestCase):
         self.assertEqual(self.buttons(self.TREE, -1), [])
 
     def test_none_beside_the_limit_note(self):
-        self.assertEqual(self.buttons({"R": {"_files": [ce.ui_cache.TREE_LIMITED]}}, 0), [(["R"], 'FOLDER', 0)])
+        self.assertEqual(self.buttons({"R": {ce.ui_cache.FILES_KEY: [ce.ui_cache.TREE_LIMITED]}}, 0), [(["R"], 'FOLDER', 0)])
 
     def test_shift_is_in_the_tooltip(self):
         op = ce.export_operator.EXPORT_OT_batch_stl_multi

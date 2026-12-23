@@ -5,6 +5,7 @@ import shutil
 import struct
 import tempfile
 import time
+import types
 import unittest
 
 import numpy as np
@@ -235,7 +236,10 @@ class ExportRun:
     _op = ce.export_operator.EXPORT_OT_batch_stl_multi
     invoke, execute, modal, cleanup, cancel = _op.invoke, _op.execute, _op.modal, _op.cleanup, _op.cancel
     _start, _poll, _log, _preset, _job, _drain_output = _op._start, _op._poll, _op._log, _op._preset, _op._job, _op._drain_output
-    _start_worker, _export_direct = _op._start_worker, _op._export_direct
+    _start_worker, _export_direct, _view_layer = _op._start_worker, _op._export_direct, _op._view_layer
+    _log_problem, _finish = _op._log_problem, _op._finish
+    is_repeat, crash_code, last_poll = False, _op.crash_code, _op.last_poll
+    poll_pause = 0.0  # a test calls modal() for one poll
     echo, direct_budget, process, instance_arrays, direct_queue, direct_total, direct_done, worker_done = (
         _op.echo, _op.direct_budget, _op.process, _op.instance_arrays, _op.direct_queue, _op.direct_total, _op.direct_done,
         _op.worker_done)
@@ -243,7 +247,8 @@ class ExportRun:
     def __init__(self, preset_index=-1, branch=None, branch_kind='FOLDER'):
         self.preset_index = preset_index
         self.branch, self.branch_kind = json.dumps(branch) if branch else "", branch_kind
-        self.reports = []
+        self.reports, self.problems = [], []
+        self.options = types.SimpleNamespace(is_repeat=False, is_repeat_last=False)
 
     def report(self, level, message): self.reports.append((next(iter(level)), message))
 

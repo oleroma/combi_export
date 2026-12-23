@@ -2,6 +2,7 @@
 applying and reverting overrides on the scene."""
 import contextlib
 import io
+import os
 import types
 
 import bpy
@@ -288,6 +289,79 @@ class ApplyOverridesTests(TableTestCase):
             ce.headless.apply_overrides(ovrs, [self.box])
             ce.headless.apply_overrides(ovrs, [self.box])
         self.assertEqual(out.getvalue().count("WARNING: could not set"), 1)
+
+
+    def test_rejected_value_leaves_the_baseline_not_the_last_variant(self):
+        good, bad = ([self.mock(MODIFIER, "Mode", "MENU", item)] for item in ("C", "Z"))
+        states = ce.headless.capture_baseline_states(good, [self.box])
+        baseline = ce.nodes.get_modifier_input(self.box.modifiers[0], states[1][0][1])
+        self.assertEqual(ce.headless.apply_overrides(good, [self.box]), set())
+        with contextlib.redirect_stdout(io.StringIO()): rejected = ce.headless.apply_overrides(bad, [self.box])
+        self.assertEqual(rejected, ce.headless.override_targets(bad))
+        ce.headless.revert_overrides(*states, [self.box], skip=ce.headless.override_targets(bad) - rejected)
+        self.assertEqual(ce.nodes.get_modifier_input(self.box.modifiers[0], states[1][0][1]), baseline)
+
+    def test_muted_link_stays_muted(self):
+        socket = self.group.nodes["Cube"].inputs["Vertices X"]
+        socket.links[0].is_muted = True
+        ovrs = [self.mock("Cube", "Vertices X", "INT", 4)]
+        states = ce.headless.capture_baseline_states(ovrs, [self.box])
+        ce.headless.apply_overrides(ovrs, [self.box])
+        ce.headless.revert_overrides(*states, [self.box])
+        self.assertTrue(socket.links[0].is_muted)
+
+    def test_blend_relative_file_path_starts_at_the_blend_file(self):
+        """The worker opens a copy in a temp folder: `//` in a file path override is the original file's folder."""
+        path_input = self.group.interface.new_socket("File", in_out="INPUT", socket_type="NodeSocketString")
+        path_input.subtype = 'FILE_PATH'
+        reader = self.group.nodes.new("GeometryNodeImportSTL")
+        ovrs = [self.mock(MODIFIER, "File", "STRING", "//parts/a.stl"), self.mock(MODIFIER, "Word", "STRING", "//parts/a.stl"),
+                self.mock(reader.name, "Path", "STRING", "//parts/a.stl")]
+        ce.headless.apply_overrides(ovrs, [self.box], base_dir=self.tmp)
+        absolute = os.path.join(self.tmp, "parts", "a.stl")
+        def modifier_value(name): return ce.nodes.get_modifier_input(self.box.modifiers[0], ce.nodes.get_modifier_socket_identifier(self.group, name))
+        self.assertEqual(modifier_value("File"), absolute)
+        self.assertEqual(modifier_value("Word"), "//parts/a.stl", "text that is no file path")
+        self.assertEqual(reader.inputs["Path"].default_value, absolute)
+
+
+class NodeGroupTests(BlenderTestCase):
+    def test_only_geometry_groups_are_offered(self):
+        make_gn_group()
+        bpy.data.node_groups.new("Shader", "ShaderNodeTree")
+        ng = make_preset().nodegroups.add()
+        self.assertEqual([r if isinstance(r, str) else r[0] for r in ce.props.search_group_name_cb(ng, bpy.context, "")], ["GN"])
+        with ce.common.raw_edits(): ng.group_name = "Shader"
+        self.assertFalse(ce.validation.is_override_group_valid(ng))
+
+    def menu_switch(self, items, group_name="Inner"):
+        """A node group with a Menu input M that chooses between `items`: (group, its switch)."""
+        group = bpy.data.node_groups.new(group_name, "GeometryNodeTree")
+        group.interface.new_socket("M", in_out="INPUT", socket_type="NodeSocketMenu")
+        group.interface.new_socket("Geometry", in_out="OUTPUT", socket_type="NodeSocketGeometry")
+        switch = group.nodes.new("GeometryNodeMenuSwitch")
+        switch.data_type = 'GEOMETRY'
+        for item, name in zip(switch.enum_items, items): item.name = name
+        group.links.new(group.nodes.new("NodeGroupInput").outputs["M"], switch.inputs[0])
+        group.links.new(switch.outputs[0], group.nodes.new("NodeGroupOutput").inputs[0])
+        return group, switch
+
+    def test_menu_item_with_an_apostrophe(self):
+        items = ["3' pipe", "B"]
+        outer = bpy.data.node_groups.new("Outer", "GeometryNodeTree")
+        node = outer.nodes.new("GeometryNodeGroup")
+        node.node_tree, node.name = self.menu_switch(items)[0], "N"
+        self.assertEqual(ce.nodes.get_menu_switch_items(outer, "N", "M"), items)
+
+    def test_menu_switch_that_switches_menus(self):
+        outer = bpy.data.node_groups.new("Outer", "GeometryNodeTree")
+        node = outer.nodes.new("GeometryNodeGroup")
+        node.node_tree = self.menu_switch(["Red", "Blue"])[0]
+        switch = outer.nodes.new("GeometryNodeMenuSwitch")
+        switch.name, switch.data_type = "S", 'MENU'
+        outer.links.new(switch.outputs[0], node.inputs["M"])
+        self.assertEqual(ce.nodes.get_menu_switch_items(outer, "S", switch.inputs[0].name), ["A", "B"])
+        self.assertEqual(ce.nodes.get_menu_switch_items(outer, "S", "A"), ["Red", "Blue"])
 
 
 class SearchResultTests(TableTestCase):
