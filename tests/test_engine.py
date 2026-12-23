@@ -24,9 +24,9 @@ class EngineTestCase(BlenderTestCase):
     def obj_entry(self, name="Box"):
         return next(o for o in self.col.objects if o.name == name)
 
-    def letters_and_numbers(self, letters=("A", "B", "C"), numbers=("1", "2", "3"), mark="\\"):
-        override(self.scene.batch_stl_global_nodegroups, "Word", "STRING", *(mark + v for v in letters))
-        override(self.preset.nodegroups, "Count", "INT", *(mark + v for v in numbers))
+    def letters_and_numbers(self, letters=("A", "B", "C"), numbers=("1", "2", "3")):
+        override(self.scene.batch_stl_global_nodegroups, "Word", "STRING", *(v + "\\*" for v in letters))
+        override(self.preset.nodegroups, "Count", "INT", *(v + "\\*" for v in numbers))
 
     def assertPaths(self, expected):
         paths = planned_paths(self.preset)
@@ -54,37 +54,37 @@ class CombinationTests(EngineTestCase):
         self.assertPaths([f"{l}/{n}/Box.stl" for l in "ABC" for n in "123"])
 
     def test_inputs_sharing_a_value_still_multiply(self):
-        override(self.scene.batch_stl_global_nodegroups, "Count", "INT", "\\1", "\\2")
-        override(self.preset.nodegroups, "Size", "FLOAT", "\\1", "\\2")
+        override(self.scene.batch_stl_global_nodegroups, "Count", "INT", "1\\*", "2\\*")
+        override(self.preset.nodegroups, "Size", "FLOAT", "1\\*", "2\\*")
         self.assertPaths(["1/1/Box.stl", "1/2/Box.stl", "2/1/Box.stl", "2/2/Box.stl"])
 
     def test_sweeps(self):
-        override(self.preset.nodegroups, "Size", "FLOAT", "\\0:0.5:3")
-        override(self.preset.nodegroups, "Mode", "MENU", "_*")
+        override(self.preset.nodegroups, "Size", "FLOAT", "0:0.5:3\\*")
+        override(self.preset.nodegroups, "Mode", "MENU", "*|*")
         self.assertPaths([f"{s}/Box_{m}.stl" for s in ("0", "0.5", "1") for m in "ABC"])
 
     def test_tags_follow_hierarchy_order(self):
-        override(self.scene.batch_stl_global_nodegroups, "Word", "STRING", "_A")
+        override(self.scene.batch_stl_global_nodegroups, "Word", "STRING", "A|*")
         self.col.use_tag, self.col.tag = True, "v2"
-        override(self.col.nodegroups, "Count", "INT", "_1")
+        override(self.col.nodegroups, "Count", "INT", "1|*")
         self.obj_entry().tag = "lid"
         self.assertPaths(["Box_A_v2_1_lid.stl"])
 
     def test_more_specific_level_replaces_the_value(self):
         make_object("Box2", group=self.group)
         ce.targets.sync_collection_objects(self.col)
-        override(self.preset.nodegroups, "Size", "FLOAT", "\\1", "\\2")
-        override(self.obj_entry().nodegroups, "Size", "FLOAT", "\\3")
+        override(self.preset.nodegroups, "Size", "FLOAT", "1\\*", "2\\*")
+        override(self.obj_entry().nodegroups, "Size", "FLOAT", "3\\*")
         self.assertPaths(["3/Box.stl", "1/Box2.stl", "2/Box2.stl"])
 
     def test_block_keeps_its_folder_when_a_lower_level_replaces_its_values(self):
         """The folder of an inherited block does not depend on whether the block keeps a value of its own."""
         global_ng = lambda: self.scene.batch_stl_global_nodegroups[0]
-        override(self.scene.batch_stl_global_nodegroups, "Size", "FLOAT", "\\1", group_naming="\\G")
+        override(self.scene.batch_stl_global_nodegroups, "Size", "FLOAT", "1\\*", group_naming="\\G")
         self.assertPaths(["G/1/Box.stl"])
-        override(self.obj_entry().nodegroups, "Size", "FLOAT", "\\3")
+        override(self.obj_entry().nodegroups, "Size", "FLOAT", "3\\*")
         self.assertPaths(["G/3/Box.stl"])
-        add_input(global_ng().nodes[0], "Count", "INT", "\\7")
+        add_input(global_ng().nodes[0], "Count", "INT", "7\\*")
         self.assertPaths(["G/7/3/Box.stl"])
         # A block without naming whose values are all replaced still goes
         global_ng().sub_path = ""
@@ -95,7 +95,7 @@ class CombinationTests(EngineTestCase):
     def test_overrides_skip_objects_without_the_group(self):
         make_object("Plain")
         ce.targets.sync_collection_objects(self.col)
-        override(self.preset.nodegroups, "Size", "FLOAT", "\\1", "\\2")
+        override(self.preset.nodegroups, "Size", "FLOAT", "1\\*", "2\\*")
         self.assertPaths(["1/Box.stl", "2/Box.stl", "Plain.stl"])
 
     def test_plain_values_clash(self):
@@ -105,7 +105,7 @@ class CombinationTests(EngineTestCase):
 
     def test_prefix_and_sub_folders(self):
         self.preset.preset_prefix, self.col.sub_path, self.obj_entry().sub_path = "out", "parts", "box"
-        override(self.preset.nodegroups, "Count", "INT", "\\1")
+        override(self.preset.nodegroups, "Count", "INT", "1\\*")
         self.assertPaths(["out/1/parts/box/Box.stl"])
 
 
@@ -135,32 +135,32 @@ class BranchMergeTests(EngineTestCase):
         self.assertPaths(expected + [f"{l}/2/{x}/Box.stl" for l in "ABC" for x in "XY"])
 
     def test_value_merges_through_its_typed_folder(self):
-        override(self.scene.batch_stl_global_nodegroups, "Word", "STRING", "\\A", "\\B", "\\C")
-        override(self.preset.nodegroups, "Count", "INT", "\\B\\1", "\\B\\2")
+        override(self.scene.batch_stl_global_nodegroups, "Word", "STRING", "A\\*", "B\\*", "C\\*")
+        override(self.preset.nodegroups, "Count", "INT", "1\\B\\*", "2\\B\\*")
         self.assertPaths(["A/Box.stl", "B/1/Box.stl", "B/2/Box.stl", "C/Box.stl"])
 
     def test_value_merges_through_its_typed_token(self):
-        override(self.scene.batch_stl_global_nodegroups, "Word", "STRING", "_A", "_B", "_C")
-        override(self.preset.nodegroups, "Count", "INT", "_B_1", "_B_2")
+        override(self.scene.batch_stl_global_nodegroups, "Word", "STRING", "A|*", "B|*", "C|*")
+        override(self.preset.nodegroups, "Count", "INT", "1|B_*", "2|B_*")
         self.assertPaths(["Box_A.stl", "Box_B_1.stl", "Box_B_2.stl", "Box_C.stl"])
 
     def test_token_chain_merges_into_one_branch_of_a_branch(self):
-        override(self.scene.batch_stl_global_nodegroups, "Word", "STRING", "_A", "_B")
-        override(self.preset.nodegroups, "Count", "INT", "_1", "_2")
-        override(self.col.nodegroups, "Size", "FLOAT", "_B_2_15")
+        override(self.scene.batch_stl_global_nodegroups, "Word", "STRING", "A|*", "B|*")
+        override(self.preset.nodegroups, "Count", "INT", "1|*", "2|*")
+        override(self.col.nodegroups, "Size", "FLOAT", "15|B_2_*")
         self.assertPaths(["Box_A_1.stl", "Box_A_2.stl", "Box_B_1.stl", "Box_B_2_15.stl"])
 
     def test_same_value_in_two_folders(self):
         """A sweep in one folder and a single value of it in another are different files."""
-        override(self.preset.nodegroups, "Count", "INT", "\\A\\1:1:3", "\\C\\2")
+        override(self.preset.nodegroups, "Count", "INT", "1:1:3\\A\\*", "2\\C\\*")
         self.assertPaths(["A/1/Box.stl", "A/2/Box.stl", "A/3/Box.stl", "C/2/Box.stl"])
 
     def test_dead_block_never_applies(self):
         # X and Y only exist under A, so a block merging into C/X never applies
-        override(self.scene.batch_stl_global_nodegroups, "Word", "STRING", "\\A", "\\B", "\\C")
+        override(self.scene.batch_stl_global_nodegroups, "Word", "STRING", "A\\*", "B\\*", "C\\*")
         add_input(add_node(add_group(self.preset.nodegroups, naming="\\A")), "Size", "FLOAT", "1\\X", "2\\Y")
         dead = add_group(self.col.nodegroups, naming="\\C\\X")
-        add_input(add_node(dead), "Count", "INT", "\\5", "\\6")
+        add_input(add_node(dead), "Count", "INT", "5\\*", "6\\*")
         self.assertPaths(["A/X/Box.stl", "A/Y/Box.stl", "B/Box.stl", "C/Box.stl"])
 
         scope, _ctx = ce.props.upstream_scope(dead)
@@ -184,9 +184,24 @@ class BranchMergeTests(EngineTestCase):
 
     def test_value_search_offers_chains_with_the_value(self):
         self.letters_and_numbers(numbers=("1", "2"))
-        val = override(self.col.nodegroups, "Size", "FLOAT", "\\15").values[0]
-        offers = [text for text, _desc in ce.props.search_value_expr(val, bpy.context, "\\B\\")]
-        for text in ("\\B\\1\\15", "\\B\\1\\", "\\B\\2\\15", "\\B\\2\\"): self.assertIn(text, offers)
+        val = override(self.col.nodegroups, "Size", "FLOAT", "15\\*").values[0]
+        offers = [text for text, _desc in ce.props.search_value_expr(val, bpy.context, "15\\B\\")]
+        for text in ("15\\B\\1\\*", "15\\B\\1\\", "15\\B\\2\\*", "15\\B\\2\\"): self.assertIn(text, offers)
+        # The names before a '*' complete too, and the text after it stays
+        offers = [text for text, _desc in ce.props.search_value_expr(val, bpy.context, "15\\B\\*_mm")]
+        self.assertIn("15\\B\\1\\*_mm", offers)
+
+    def test_value_search_offers_filename_chains(self):
+        override(self.scene.batch_stl_global_nodegroups, "Word", "STRING", "A|*", "B|*")
+        val = override(self.col.nodegroups, "Size", "FLOAT", "15|*").values[0]
+        offers = [text for text, _desc in ce.props.search_value_expr(val, bpy.context, "15|A")]
+        for text in ("15|A_*", "15|A_"): self.assertIn(text, offers)
+
+    def test_value_typed_as_a_name_is_offered_as_the_value(self):
+        val = override(self.col.nodegroups, "Size", "FLOAT", "15\\*").values[0]
+        for typed, offered in (("\\16", "16 \\*"), ("\\B\\16", "16 \\B\\*"), ("_16", "16 |*"), ("|16", "16 |*"), ("\\0:1:3", "0:1:3 \\*")):
+            with self.subTest(typed=typed):
+                self.assertIn(offered, [text for text, _desc in ce.props.search_value_expr(val, bpy.context, typed)])
 
     # Note: an inherited block keeps its folder only while one of its inputs survives resolve_overrides. Whether its
     # folder should also go when a lower level overrides every input is a design question, so it is not tested here.
