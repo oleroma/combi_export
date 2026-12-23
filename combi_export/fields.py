@@ -25,6 +25,7 @@ from .naming import SCOPE_KINDS, VALUE_SLOT, value_parts
 # - Double quotes make a text value or menu item literal when it holds a mark, a quote or edge spaces, or would read as
 #   a sweep: "a/b"\*, "{x}". A quote inside quotes is written twice. Names never need quotes: a file name cannot hold
 #   any character with a meaning here. A space inside a name becomes '_', as in the files.
+# - Spaces around the parts do not matter. The field shows one after the value: 15 \*|*.
 # Node group and node blocks use the sections without a value (BatchSTLNodeGroup.naming): \C\2|B.
 DIR_MARKS, TAG_MARK = "\\/", "|"
 MARKS = DIR_MARKS + TAG_MARK
@@ -243,9 +244,10 @@ def _value_text(fields, override_type):
 
 def compose_value_field(fields, templates, override_type):
     """Text of a value field (see the comment above lex_expr), which parse_value_field reads back as the same value and
-    templates. `fields` None is a blank value."""
+    templates, with a space between the value and its names. `fields` None is a blank value."""
     out = _value_text(fields, override_type) if fields else ""
     d, t = templates.get("dir"), templates.get("tag")
+    if out and (d is not None or t is not None): out += " "
     # '.' is a folder that gives no name, unlike an empty section
     if d is not None: out += "\\" + ("\\".join(n for n in (d or VALUE_SLOT).split("/") if n) or ".")
     if t is not None: out += TAG_MARK + (t or VALUE_SLOT).replace("\\", "/")

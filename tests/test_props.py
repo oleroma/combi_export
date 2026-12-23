@@ -74,7 +74,7 @@ class InputTests(TableTestCase):
 class ValueFieldTests(TableTestCase):
     def test_edits(self):
         val = self.new_input("Size").values[0]
-        for typed, shown in (("2\\*", "2\\*"), ("abc", "2\\*"), ("\\big", "2\\big"), ("3\\big", "3\\big"), ("16\\", "16\\*"), ("16/B/", "16\\B\\*"), ("|B_*", "16|B_*")):
+        for typed, shown in (("2\\*", "2 \\*"), ("abc", "2 \\*"), ("\\big", "2 \\big"), ("3 \\big", "3 \\big"), ("16\\", "16 \\*"), ("16/B/", "16 \\B\\*"), ("|B_*", "16 |B_*")):
             with self.subTest(typed=typed):
                 val.expr = typed
                 self.assertEqual(val.expr, shown)
@@ -84,7 +84,7 @@ class ValueFieldTests(TableTestCase):
         inp = self.new_input("Count")
         self.table_action('VALUE_ACTION', i_idx=0, v_idx=0)
         inp.values[1].expr = "2"
-        self.assertEqual(self.exprs(inp), ["2\\*", "3\\*"])
+        self.assertEqual(self.exprs(inp), ["2 \\*", "3 \\*"])
 
     def test_clearing_the_last_value_removes_its_rows(self):
         self.new_input("Size").values[0].expr = ""
@@ -93,9 +93,9 @@ class ValueFieldTests(TableTestCase):
     def test_star_replaces_the_other_values(self):
         inp = self.new_input("Mode")
         self.table_action('VALUE_ACTION', i_idx=0, v_idx=0)
-        self.assertEqual(self.exprs(inp), ["A\\*", "B\\*"])
+        self.assertEqual(self.exprs(inp), ["A \\*", "B \\*"])
         inp.values[0].expr = "*"
-        self.assertEqual(self.exprs(inp), ["*\\*"])
+        self.assertEqual(self.exprs(inp), ["* \\*"])
 
 
 class BlockNamingFieldTests(TableTestCase):
@@ -112,7 +112,7 @@ class BlockNamingFieldTests(TableTestCase):
         inp.values[0].expr = "my text"
         self.table_action('VALUE_ACTION', i_idx=0, v_idx=0)
         inp.values[1].expr = "other text"
-        self.assertEqual(self.exprs(inp), ["my text\\*", "other text\\*"])
+        self.assertEqual(self.exprs(inp), ["my text \\*", "other text \\*"])
         self.assertEqual(planned_paths(), ["my_text/Box.stl", "other_text/Box.stl"])
 
 
@@ -120,18 +120,18 @@ class ValueActionTests(TableTestCase):
     def test_second_value_names_the_permutation(self):
         inp = self.new_input("Count")
         self.table_action('VALUE_ACTION', i_idx=0, v_idx=0)
-        self.assertEqual(self.exprs(inp), ["2\\*", "3\\*"])
+        self.assertEqual(self.exprs(inp), ["2 \\*", "3 \\*"])
 
     def test_new_value_takes_the_inputs_naming(self):
         inp = self.new_input("Count")
         inp.values[0].expr = "2|*"
         self.table_action('VALUE_ACTION', i_idx=0, v_idx=0)
-        self.assertEqual(self.exprs(inp), ["2|*", "3|*"])
+        self.assertEqual(self.exprs(inp), ["2 |*", "3 |*"])
 
     def test_boolean_has_two_values(self):
         inp = self.new_input("Flag")
         for _ in range(3): self.table_action('VALUE_ACTION', i_idx=0, v_idx=0)
-        self.assertEqual(self.exprs(inp), ["False\\*", "True\\*"])
+        self.assertEqual(self.exprs(inp), ["False \\*", "True \\*"])
 
     def test_shift_toggles_a_sweep(self):
         inp = self.new_input("Count")
@@ -141,7 +141,7 @@ class ValueActionTests(TableTestCase):
         self.assertTrue(inp.values[0].use_sweep)
         inp.values[0].expr = "0:2:3\\*"
         self.table_action('VALUE_ACTION', i_idx=0, v_idx=0, shift_pressed=True)  # back to single values
-        self.assertEqual(self.exprs(inp), ["0\\*", "2\\*", "4\\*"])
+        self.assertEqual(self.exprs(inp), ["0 \\*", "2 \\*", "4 \\*"])
 
     def test_expanding_a_sweep_skips_values_the_input_has(self):
         """Steps that repeat another value, or each other (a step of 0 in stored data), are left out instead of being
@@ -151,16 +151,16 @@ class ValueActionTests(TableTestCase):
         self.table_action('VALUE_ACTION', i_idx=0, v_idx=0)
         inp.values[1].expr = "1:1:3\\*"  # 1, 2, 3
         self.table_action('VALUE_ACTION', i_idx=0, v_idx=1, shift_pressed=True)
-        self.assertEqual(self.exprs(inp), ["2\\*", "1\\*", "3\\*"])
+        self.assertEqual(self.exprs(inp), ["2 \\*", "1 \\*", "3 \\*"])
 
         inp.values[2].expr = "5:1:2\\*"
         with ce.common.raw_edits(): inp.values[2].sweep_step = "0"  # 5, 5
         self.table_action('VALUE_ACTION', i_idx=0, v_idx=2, shift_pressed=True)
-        self.assertEqual(self.exprs(inp), ["2\\*", "1\\*", "5\\*"])
+        self.assertEqual(self.exprs(inp), ["2 \\*", "1 \\*", "5 \\*"])
 
         inp.values[2].expr = "1:1:2\\*"  # every step is a value already: the sweep goes
         self.table_action('VALUE_ACTION', i_idx=0, v_idx=2, shift_pressed=True)
-        self.assertEqual(self.exprs(inp), ["2\\*", "1\\*"])
+        self.assertEqual(self.exprs(inp), ["2 \\*", "1 \\*"])
 
 
 class ValidationTests(TableTestCase):

@@ -125,7 +125,7 @@ class JsonTests(BlenderTestCase):
         ce.data.paste_preset_from_dict(preset, data)
         inputs = preset.nodegroups[0].nodes[0].inputs
         # The tag 'lid' replaced the value in the file name; the value itself stays, written first
-        self.assertEqual([ce.fields.value_expr(i.values[0], i.override_type) for i in inputs], ["5\\*", "0.5:0.25:3\\*", "False|lid"])
+        self.assertEqual([ce.fields.value_expr(i.values[0], i.override_type) for i in inputs], ["5 \\*", "0.5:0.25:3 \\*", "False |lid"])
         self.assertEqual(inputs["Flag"].values[0].value_menu, "False")
 
     def test_earlier_field_syntax(self):
@@ -135,7 +135,7 @@ class JsonTests(BlenderTestCase):
             {"name": "<Modifier Interface>", "inputs": [{"name": "Size", "override_type": "FLOAT", "values": [value]}]}]}]}
         preset = bpy.context.scene.batch_stl_presets.add()
         ce.data.paste_preset_from_dict(preset, data)
-        self.assertEqual(ce.fields.value_expr(preset.nodegroups[0].nodes[0].inputs[0].values[0], "FLOAT"), "15\\B\\*|x_*")
+        self.assertEqual(ce.fields.value_expr(preset.nodegroups[0].nodes[0].inputs[0].values[0], "FLOAT"), "15 \\B\\*|x_*")
 
 
     def test_version_3_file_unticks_what_the_view_layer_skips(self):
@@ -332,7 +332,7 @@ class ClipboardAndMoveTests(BlenderTestCase):
         group, = preset.nodegroups
         self.assertEqual(group.group_name, "GN")
         self.assertEqual([[i.name for i in n.inputs] for n in group.nodes], [["Size", "Count"], ["Vertices Y"]])
-        self.assertEqual([v.expr for v in group.nodes[0].inputs["Count"].values], ["3\\*"])
+        self.assertEqual([v.expr for v in group.nodes[0].inputs["Count"].values], ["3 \\*"])
 
     def test_group_that_cannot_join_stays(self):
         """The same input on both levels, or another naming: nothing moves, to none of the collections."""

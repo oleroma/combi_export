@@ -153,9 +153,9 @@ class ComposeTests(unittest.TestCase):
     def test_display(self):
         def shown(value, folder, tag, override_type="STRING"):
             return ce.fields.compose_value_field({"use_sweep": False, "value_string": value}, {"dir": folder, "tag": tag}, override_type)
-        for args, text in ((("15", "big", None, "INT"), "15\\big"), (("15", None, "big", "INT"), "15|big"), (("15", "big", "*", "INT"), "15\\big|*"),
-                           (("15", "15", None, "INT"), "15\\15"), (("15", None, None, "INT"), "15"), (("15", "B/*", "x_*", "FLOAT"), "15\\B\\*|x_*"),
-                           (("_x", "*_mm", None), "_x\\*_mm"), (("a{b", None, None), "a{b"), (("a/b_", "*_mm", "*"), '"a/b_"\\*_mm|*'), (("*", "", None), "*\\*")):
+        for args, text in ((("15", "big", None, "INT"), "15 \\big"), (("15", None, "big", "INT"), "15 |big"), (("15", "big", "*", "INT"), "15 \\big|*"),
+                           (("15", "15", None, "INT"), "15 \\15"), (("15", None, None, "INT"), "15"), (("15", "B/*", "x_*", "FLOAT"), "15 \\B\\*|x_*"),
+                           (("_x", "*_mm", None), "_x \\*_mm"), (("a{b", None, None), "a{b"), (("a/b_", "*_mm", "*"), '"a/b_" \\*_mm|*'), (("*", "", None), "* \\*")):
             with self.subTest(args=args):
                 self.assertEqual(shown(*args), text)
         self.assertEqual(ce.fields.compose_value_field(None, {"dir": "*", "tag": None}, "STRING"), "\\*")

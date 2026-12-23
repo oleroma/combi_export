@@ -199,7 +199,7 @@ class BranchMergeTests(EngineTestCase):
 
     def test_value_typed_as_a_name_is_offered_as_the_value(self):
         val = override(self.col.nodegroups, "Size", "FLOAT", "15\\*").values[0]
-        for typed, offered in (("\\16", "16\\*"), ("\\B\\16", "16\\B\\*"), ("_16", "16|*"), ("|16", "16|*"), ("\\0:1:3", "0:1:3\\*")):
+        for typed, offered in (("\\16", "16 \\*"), ("\\B\\16", "16 \\B\\*"), ("_16", "16 |*"), ("|16", "16 |*"), ("\\0:1:3", "0:1:3 \\*")):
             with self.subTest(typed=typed):
                 self.assertIn(offered, [text for text, _desc in ce.props.search_value_expr(val, bpy.context, typed)])
 
