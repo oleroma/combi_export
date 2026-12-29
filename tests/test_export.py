@@ -403,6 +403,21 @@ class WorkerExportTests(BlenderTestCase):
             self.assertEqual(len(read_stl(os.path.join(self.tmp, path))[1]), tris, path)
         self.assertTrue(bpy.data.objects["Inst"].hide_get())
 
+    def test_worker_exports_into_the_preset_folder(self):
+        """A value in the preset's folder is written once, with the settings it skips at the values of the file."""
+        make_object("Box", group=make_gn_group())
+        preset = make_preset(prefix="parts")
+        col = preset.collections[0]
+        col.sub_path = "bumpers"
+        override(col.nodegroups, "Size", "FLOAT", "3\\*", "4\\*")
+        override(col.objects[0].nodegroups, "Flag", "BOOLEAN", "False", "True\\parts")
+        result, run = run_export()
+        self.assertEqual((result, run.problems), ({'FINISHED'}, []))
+        self.assertEqual(written_files(self.tmp), ["parts/Box.stl", "parts/bumpers/3/Box.stl", "parts/bumpers/4/Box.stl"])
+        for name, size in (("Box.stl", 1), ("bumpers/3/Box.stl", 3), ("bumpers/4/Box.stl", 4)):
+            low, high = stl_bounds(os.path.join(self.tmp, "parts", name))
+            self.assertAlmostEqual(float(high[1] - low[1]), size, places=4)
+
     def test_worker_saves_support_marks(self):
         """Marks made by the node tree, a different one in each variant."""
         group = make_instancing_group(count=1)
