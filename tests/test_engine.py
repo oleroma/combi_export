@@ -237,8 +237,25 @@ class LiftTests(EngineTestCase):
     def test_skipped_settings_are_not_overridden(self):
         self.stock("True\\parts")
         (*_rest, ovrs), = ce.targets.iter_export_objects(self.scene, self.preset)
-        (combo, _tags, _dirs), = ce.engine.generate_named_combinations(ovrs)
-        self.assertEqual([inp.input_name for _ovr, inp in combo], ["Flag"])
+        lifted, = [combo for combo, _tags, dirs in ce.engine.generate_named_combinations(ovrs) if ce.naming.LIFT in dirs]
+        self.assertEqual([inp.input_name for _ovr, inp in lifted], ["Flag"])
+
+    def test_other_branches_stay_as_they_are(self):
+        """The value adds its file; the other branches do not override its parameter, as if it was not typed."""
+        self.stock("True\\bumpers|stock")
+        self.assertPaths(self.every + ["parts/bumpers/Box_stock.stl"])
+        (*_rest, ovrs), = ce.targets.iter_export_objects(self.scene, self.preset)
+        for combo, _tags, dirs in ce.engine.generate_named_combinations(ovrs):
+            self.assertEqual("Flag" in [inp.input_name for _ovr, inp in combo], ce.naming.LIFT in dirs)
+
+    def test_file_already_in_the_folder_stays(self):
+        override(self.obj_entry().nodegroups, "Flag", "BOOLEAN", "True\\bumpers|stock")
+        self.assertPaths(["parts/bumpers/Box.stl", "parts/bumpers/Box_stock.stl"])
+
+    def test_two_values_in_one_folder_make_one_file(self):
+        self.stock("True\\bumpers|stock")
+        override(self.obj_entry().nodegroups, "Size", "FLOAT", "3\\bumpers|flat")
+        self.assertPaths(self.every + ["parts/bumpers/Box_stock_flat.stl"])
 
     def test_new_folders_go_below_it(self):
         self.stock("False", "True\\parts\\stock\\*")
@@ -247,15 +264,16 @@ class LiftTests(EngineTestCase):
     def test_settings_without_folders_still_apply(self):
         override(self.col.nodegroups, "Size", "FLOAT", "3|*", "4|*")
         self.stock("True\\parts")
-        self.assertPaths(["parts/Box_3.stl", "parts/Box_4.stl"])
+        self.assertPaths([p.replace("Box", f"Box_{s}") for p in self.every + ["parts/Box.stl"] for s in "34"])
 
     def test_settings_above_the_folder_still_apply(self):
         override(self.scene.batch_stl_global_nodegroups, "Word", "STRING", "x\\*", "y\\*")
         override(self.preset.nodegroups, "Size", "FLOAT", "3\\*")
         self.stock("True\\bumpers")
-        self.assertPaths(["x/parts/3/bumpers/Box.stl", "y/parts/3/bumpers/Box.stl"])
+        every = [p.replace("parts", f"{w}/parts/3") for p in self.every for w in "xy"]
+        self.assertPaths(every + ["x/parts/3/bumpers/Box.stl", "y/parts/3/bumpers/Box.stl"])
         self.obj_entry().nodegroups[0].nodes[0].inputs[0].values[0].expr = "True\\parts"
-        self.assertPaths(["x/parts/Box.stl", "y/parts/Box.stl"])
+        self.assertPaths(every + ["x/parts/Box.stl", "y/parts/Box.stl"])
 
     def test_order_in_the_table_does_not_matter(self):
         for first in (True, False):
@@ -271,15 +289,15 @@ class LiftTests(EngineTestCase):
         """Of a parameter whose other values make folders, the plain value is the one that applies."""
         override(self.col.nodegroups, "Size", "FLOAT", "3", "4\\*")
         override(self.obj_entry().nodegroups, "Flag", "BOOLEAN", "True\\parts")
-        self.assertPaths(["parts/Box.stl"])
+        self.assertPaths(["parts/Box.stl", "parts/bumpers/Box.stl", "parts/bumpers/4/Box.stl"])
         (*_rest, ovrs), = ce.targets.iter_export_objects(self.scene, self.preset)
-        (combo, _tags, _dirs), = ce.engine.generate_named_combinations(ovrs)
+        combo, = [combo for combo, _tags, dirs in ce.engine.generate_named_combinations(ovrs) if ce.naming.LIFT in dirs]
         self.assertEqual({inp.input_name: ce.engine.get_input_value(inp) for _ovr, inp in combo}, {"Size": 3.0, "Flag": True})
 
     def test_values_in_the_same_folder_combine(self):
         override(self.obj_entry().nodegroups, "Flag", "BOOLEAN", "False\\parts\\f", "True\\parts\\t")
         override(self.obj_entry().nodegroups, "Size", "FLOAT", "3\\parts\\*", "4\\parts\\*")
-        self.assertPaths([f"parts/{f}/{s}/Box.stl" for f in "ft" for s in "34"])
+        self.assertPaths([f"parts/{f}/{s}/Box.stl" for f in "ft" for s in "34"] + ["parts/bumpers/Box.stl"])
 
     def test_highest_folder_wins(self):
         for level in ("Count", "Flag"):
@@ -287,12 +305,12 @@ class LiftTests(EngineTestCase):
             nodes = self.obj_entry().nodegroups
             exprs = {"Count": ("INT", "1\\parts|c"), "Flag": ("BOOLEAN", "True\\bumpers|f")}
             for name in ("Count", "Flag") if level == "Count" else ("Flag", "Count"): override(nodes, name, *exprs[name])
-            self.assertPaths(["parts/Box_c.stl"])
+            self.assertPaths(["parts/Box_c.stl", "parts/bumpers/Box_f.stl", "parts/bumpers/Box.stl"])
 
     def test_block_goes_there_with_its_values(self):
         override(self.col.nodegroups, "Count", "INT", "1\\*", "2\\*")
         override(self.obj_entry().nodegroups, "Size", "FLOAT", "3\\*", "4\\*", group_naming="\\parts")
-        self.assertPaths(["parts/3/Box.stl", "parts/4/Box.stl"])
+        self.assertPaths(["parts/3/Box.stl", "parts/4/Box.stl", "parts/bumpers/1/Box.stl", "parts/bumpers/2/Box.stl"])
 
     def test_folder_of_the_block_around_the_value_is_left_out(self):
         override(self.obj_entry().nodegroups, "Flag", "BOOLEAN", "False", "True\\parts|t", group_naming="\\G")
@@ -305,8 +323,9 @@ class LiftTests(EngineTestCase):
 
     def test_object_sub_folder(self):
         self.obj_entry().sub_path = "left"
-        self.stock("False\\left", "True\\parts")
-        self.assertPaths([p.replace("Box", "left/Box") for p in self.every] + ["parts/Box.stl"])
+        self.stock("False", "True\\parts")
+        left = [p.replace("Box", "left/Box") for p in self.every]
+        self.assertPaths(left + ["parts/Box.stl"])
 
     def test_objects_with_different_sub_folders(self):
         make_object("Box2", group=self.group)

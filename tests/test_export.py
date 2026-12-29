@@ -410,7 +410,7 @@ class WorkerExportTests(BlenderTestCase):
         col = preset.collections[0]
         col.sub_path = "bumpers"
         override(col.nodegroups, "Size", "FLOAT", "3\\*", "4\\*")
-        override(col.objects[0].nodegroups, "Flag", "BOOLEAN", "False", "True\\parts")
+        override(col.objects[0].nodegroups, "Flag", "BOOLEAN", "True\\parts")
         result, run = run_export()
         self.assertEqual((result, run.problems), ({'FINISHED'}, []))
         self.assertEqual(written_files(self.tmp), ["parts/Box.stl", "parts/bumpers/3/Box.stl", "parts/bumpers/4/Box.stl"])

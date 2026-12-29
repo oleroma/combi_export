@@ -289,6 +289,9 @@ def value_branch_names(ovr, inp, kind, known=frozenset(), chain=None):
 # (its parameter stays at its default). With several, the highest folder wins and those that name a lower one do not
 # apply either. Settings lifted into the same folder combine as usual, and so does what is placed inside one: the values
 # of a lifted block, and settings that merge into a folder a lifted setting made.
+# A lift only adds its own files: each folder lifted into is a branch of its own, and the other branches are exported as
+# if the lifted setting was not there (is_left_out in generate_named_combinations). A lifted block without any value
+# has nothing to add and moves the files instead.
 
 def attach_folders(overrides, preset_prefix, col_sub_path, obj_sub_path):
     """Give the overrides of one object (fresh from resolve_overrides) the plain folder settings above them, as
@@ -437,8 +440,13 @@ def walk_override_branch(overrides, combo, known_before=None, named=None):
     if not known_before["lifts"]: return _walk_branch(overrides, combo, known_before, named)
     dead = set()
     while True:
+        if named is not None: named.clear()
         found = {}
-        result = _walk_branch(overrides, combo, known_before, named, _Lifts(known_before["lifts"], dead, found))
+        lift = _Lifts(known_before["lifts"], dead, found)
+        result = _walk_branch(overrides, combo, known_before, named, lift)
+        if lift.unused:
+            dead |= lift.unused
+            continue
         if not found: return result
         step = min(at for at, _rank, _homes in found.values())
         top = {key: (rank, homes) for key, (at, rank, homes) in found.items() if at == step}
@@ -446,23 +454,28 @@ def walk_override_branch(overrides, combo, known_before=None, named=None):
         homes = set().union(*(h for _rank, h in top.values()))
         if named is not None: named.clear()
         found = {}
-        result = _walk_branch(overrides, combo, known_before, named, _Lifts(known_before["lifts"], dead, found, step, rank, homes))
+        lift = _Lifts(known_before["lifts"], dead, found, step, rank, homes)
+        result = _walk_branch(overrides, combo, known_before, named, lift)
+        if lift.unused:
+            dead |= lift.unused
+            continue
         if any(at == step for at, _rank, _homes in found.values()):
             result[2][LIFT] = step
             return result
         # It only applied in a branch that lies below its own folder: it never applies
         dead |= set(top)
-        if named is not None: named.clear()
 
 class _Lifts:
     """The lifting rules of one _walk_branch pass. `chains`: known_before["lifts"]; `dead`: keys of the lifted settings
     that do not apply; `found`: a dict to fill with {key: (step, rank of its level, the blocks around it)} of the active
     lifted settings. With `step` the files go to that folder (its setting's level has `rank`), and what makes folders
-    below it does not apply; the blocks around the settings lifted there (`homes`) only lose their folder."""
+    below it does not apply; the blocks around the settings lifted there (`homes`) only lose their folder. `unused`
+    collects the lifted blocks with values of which none is active: they do not apply in this branch."""
     def __init__(self, chains, dead, found, step=None, rank=None, homes=frozenset()):
         self.chains, self.dead, self.found = chains, dead, found
         self.step, self.rank, self.homes = step, rank, homes
         self.made = set()  # folders made inside the folder of `step`
+        self.unused = set()
 
     def place(self, key, level, dirs, chain, inside=False, home=None):
         """(folders to add, whether it is inside a lifted setting) of a block or value that would add `dirs`, or None
@@ -482,8 +495,16 @@ class _Lifts:
 
     def note(self, key, level_rank, homes):
         """Record an active setting when it is lifted."""
-        at = self.chains[key][2] if self.chains.get(key) else None
+        at = self.step_of(key)
         if at is not None: self.found[key] = at, level_rank(at), homes
+        self.unused.discard(key)
+
+    def step_of(self, key): return self.chains[key][2] if self.chains.get(key) else None
+
+    def note_block(self, key, level_rank, homes, has_values):
+        """note() of a block. With values it waits for an active one."""
+        if not has_values: self.note(key, level_rank, homes)
+        elif self.step_of(key) is not None and key not in self.found: self.unused.add(key)
 
 def _walk_branch(overrides, combo, known_before, named=None, lift=None):
     """One pass of walk_override_branch, with the lifting rules `lift` (_Lifts) when the stack names a folder of the
@@ -529,8 +550,8 @@ def _walk_branch(overrides, combo, known_before, named=None, lift=None):
             if lifted is None: continue
             placed, inside = (lifted[0], placed[1]), lifted[1]
             level_rank = lambda at: ovr.folders[at][1]
-            lift.note(group_key, level_rank, set())
-            lift.note(node_key, level_rank, {home})
+            lift.note_block(group_key, level_rank, set(), any(o.inputs for o in overrides if o is ovr or uid is not None and o.group_uid == uid))
+            lift.note_block(node_key, level_rank, {home}, bool(ovr.inputs))
         new_dirs += placed[0]; new_tags += placed[1]
         group_new = [], []
         dir_branch.extend(new_dirs); paths_by_level[level].extend(new_dirs)
@@ -553,6 +574,8 @@ def _walk_branch(overrides, combo, known_before, named=None, lift=None):
             if lift:
                 if lift.place(key, level, new_dirs, anchors, inside) is None: continue
                 lift.note(key, level_rank, {home, id(ovr)})
+                lift.note(group_key, level_rank, set())
+                lift.note(node_key, level_rank, {home})
             active.add(id(inp))
 
             param_key = _param_key(ovr, input_name)
@@ -587,16 +610,29 @@ def generate_named_combinations(overrides, known_before=None):
     anchors = _has_branch_anchors(overrides, known_before)
     seen = set()
 
-    def is_replaced(combo, active):
-        """Whether a value of the combo that does not apply because of a lift (its folder is below) leaves its parameter
-        to another value that does: that one makes the variant, and the parameter is not at its default as well."""
+    lifts = known_before["lifts"]
+    group_keys = {}  # {override: _block_key of its node group, which is placed with the group's first override}
+    first = None
+    for ovr in overrides:
+        if first is None or ovr.group_uid is None or ovr.group_uid != first.group_uid: first = ovr
+        group_keys[id(ovr)] = _block_key(first, True)
+
+    def is_lifted(variation):
+        """Whether a value is lifted into a folder of a plain setting, itself or with a block around it."""
+        ovr, inp = variation[0]
+        keys = _value_key(ovr, inp, _value_name_parts(inp)["dir"][0]), _block_key(ovr, False), group_keys[id(ovr)]
+        return any(lifts.get(key) and lifts[key][2] is not None for key in keys)
+
+    def is_left_out(combo, active, paths_by_level):
+        """Whether the variant leaves a parameter at its default although one of its values applies in this branch (the
+        folder the variant is lifted into, or none): that value makes the branch's variant."""
         for pool in pools:
-            steps = [{id(i) for _o, i in variation} for variation in pool]
-            used = next((ids for ids in steps if any(id(i) in ids for _o, i in combo)), None)
-            if used is None or used & active: continue
-            rest = [(o, i) for o, i in combo if id(i) not in used]
-            if any(ids is not used and ids & walk_override_branch(overrides, rest + variation, known_before)[0]
-                   for ids, variation in zip(steps, pool)): return True
+            if any(id(i) in active for variation in pool for _o, i in variation): continue
+            mine = {id(i) for variation in pool for _o, i in variation}
+            rest = [(o, i) for o, i in combo if id(i) not in mine]
+            for variation in pool:
+                now, _tags, paths = walk_override_branch(overrides, rest + variation, known_before)
+                if paths.get(LIFT) == paths_by_level.get(LIFT) and any(id(i) in now for _o, i in variation): return True
         return False
 
     def recurse(pool_idx, combo):
@@ -609,17 +645,19 @@ def generate_named_combinations(overrides, known_before=None):
             key = tuple(id(i) for _o, i in final)
             if key not in seen:
                 seen.add(key)
-                if LIFT in paths_by_level and is_replaced(combo, active): return
+                if lifts and is_left_out(combo, active, paths_by_level): return
                 yield final, tags_by_level, paths_by_level
             return
 
         any_active = False
+        other_branches = bool(lifts)  # only lifted values apply: the other branches go on without this parameter
         for variation in pools[pool_idx]:
             trial = combo + variation
             if not anchors or any(id(i) in walk_override_branch(overrides, trial, known_before)[0] for _, i in variation):
                 any_active = True
+                other_branches = other_branches and is_lifted(variation)
                 yield from recurse(pool_idx + 1, trial)
-        if not any_active:
+        if not any_active or other_branches:
             # No value of this parameter belongs to the current branch: leave it at its default.
             yield from recurse(pool_idx + 1, combo)
 

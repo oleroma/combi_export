@@ -93,7 +93,8 @@ def draw_tree_dict(layout, tree_node, current_path="", toggled_list=None, duplic
         row.label(text=str(f), icon=ICONS['OBJECT'])
         if f != TREE_LIMITED: draw_branch_export(row, preset_index, [*names, f], 'FILE')
 
-LIFT_NOTE = "The file goes into this folder. Settings that make folders below it keep the values of the Blender file"
+LIFT_NOTE = ("Adds a file in this folder, the other files stay as they are. "
+             "Settings that make folders below it keep the values of the Blender file")
 
 def merge_tooltip(hits, dead, scope, lifted=False):
     """`hits` / `dead` are lists of (kind, name) keys."""

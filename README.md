@@ -151,11 +151,14 @@ Values with a folder or filename tag create branches, e.g. letters `A B C` × nu
   - Block `\C\2` → only `C/2/X`, `C/2/Y`, …
   - Block `\2` → every `2` branch: `A/2/X`, `B/2/X`, `C/2/X`, …
 * **Matching Rules:** A name may match any parent folder (or any earlier token) of the branch, not only the last one. A preset prefix, collection or object sub-folder (or collection / object tag) equal to the neighbouring override folder (or token) collapses into it. Several names (`C/2`) must appear in that order. A branch name that is missing from a branch means the override does not apply there; any other name simply becomes a new folder.
-* **Export into a Parent Folder:** A value or block can also name a folder of the preset root directory or of the collection / object sub-folder above it. The file then goes into that folder, and settings that make folders below it are not overridden: they keep the values of the Blender file. With preset folder `parts`, collection sub-folder `bumpers` and a folder per press and stem size on the collection:
-  - `True\parts` → one `parts/R1.stl` instead of a file per press and stem size; `False` still gives all of them;
+* **Export into a Parent Folder:** A value or block can also name a folder of the preset root directory or of the collection / object sub-folder above it. Such a folder is only a place, not made from a parameter, so this adds a file there and replaces nothing: the other branches export as if the value was not typed. For the added file, settings that make folders below that folder are not overridden: they keep the values of the Blender file. With preset folder `parts`, collection sub-folder `bumpers` and a folder per press and stem size on the collection:
+  - `True\parts` → adds one `parts/R1.stl` next to the files per press and stem size, which do not override the parameter;
   - `True\bumpers` or `True\parts\bumpers` → `parts/bumpers/R1.stl`; `True\parts\stock` → `parts/stock/R1.stl`;
   - settings that make no folder (a filename token only, or nothing) still apply, and so do folders above the named one;
-  - the order in the table does not matter. When several settings name such a folder, the highest one wins, and settings in the same folder combine as usual;
+  - several settings with the same folder belong to one branch and combine as usual: `True\bumpers|stock` and `True\bumpers|flat` add one `R1_stock_flat.stl`. Settings with different folders each add their own files;
+  - the order in the table does not matter;
+  - without a filename token the added file can have the path of another one (`True\bumpers` when nothing makes folders in `bumpers`); the export stops and names it, like every collision;
+  - a block that names such a folder but has no values of its own moves the files there instead;
   - a name that a value above also makes means the value's folder, as in *Merge by Folder*.
 * **Folders and Tags Together:** The `\` and `|` sections of a value (or of a block) are matched independently, so each can merge into a different branch, but both must fit the same files: `15\B\*|2_*` only applies where folder `B` and token `2` exist together; `15\B\*|A_*` never applies when `A` and `B` are values of one input.
 * **Node Group and Node:** A node's folder and tag are matched after its group's, on their own: they may merge into the group's folder / token (group `X` + node `X` → `X`). The group's folder and tag mean the same for every node of the group.
