@@ -207,6 +207,162 @@ class BranchMergeTests(EngineTestCase):
     # folder should also go when a lower level overrides every input is a design question, so it is not tested here.
 
 
+class LiftTests(EngineTestCase):
+    """A value or block that names a folder of the preset or collection goes there, without the settings that make
+    folders below it."""
+
+    def setUp(self):
+        super().setUp()
+        self.preset.preset_prefix, self.col.sub_path = "parts", "bumpers"
+
+    def stock(self, *exprs):
+        """Press (Count) and stem (Mode) folders on the collection, the stock switch (Flag) on the object."""
+        override(self.col.nodegroups, "Count", "INT", "1\\*", "2\\*")
+        override(self.col.nodegroups, "Mode", "MENU", "A\\*", "B\\*")
+        return override(self.obj_entry().nodegroups, "Flag", "BOOLEAN", *exprs)
+
+    every = [f"parts/bumpers/{n}/{m}/Box.stl" for n in "12" for m in "AB"]
+
+    def test_value_goes_into_the_preset_folder(self):
+        self.stock("False", "True\\parts|stock")
+        self.assertPaths(self.every + ["parts/Box_stock.stl"])
+
+    def test_value_goes_into_the_collection_folder(self):
+        for text in ("True\\parts\\bumpers|stock", "True\\bumpers|stock"):
+            with self.subTest(text=text):
+                self.obj_entry().nodegroups.clear(); self.col.nodegroups.clear()
+                self.stock("False", text)
+                self.assertPaths(self.every + ["parts/bumpers/Box_stock.stl"])
+
+    def test_skipped_settings_are_not_overridden(self):
+        self.stock("True\\parts")
+        (*_rest, ovrs), = ce.targets.iter_export_objects(self.scene, self.preset)
+        lifted, = [combo for combo, _tags, dirs in ce.engine.generate_named_combinations(ovrs) if ce.naming.LIFT in dirs]
+        self.assertEqual([inp.input_name for _ovr, inp in lifted], ["Flag"])
+
+    def test_other_branches_stay_as_they_are(self):
+        """The value adds its file; the other branches do not override its parameter, as if it was not typed."""
+        self.stock("True\\bumpers|stock")
+        self.assertPaths(self.every + ["parts/bumpers/Box_stock.stl"])
+        (*_rest, ovrs), = ce.targets.iter_export_objects(self.scene, self.preset)
+        for combo, _tags, dirs in ce.engine.generate_named_combinations(ovrs):
+            self.assertEqual("Flag" in [inp.input_name for _ovr, inp in combo], ce.naming.LIFT in dirs)
+
+    def test_file_already_in_the_folder_stays(self):
+        override(self.obj_entry().nodegroups, "Flag", "BOOLEAN", "True\\bumpers|stock")
+        self.assertPaths(["parts/bumpers/Box.stl", "parts/bumpers/Box_stock.stl"])
+
+    def test_two_values_in_one_folder_make_one_file(self):
+        self.stock("True\\bumpers|stock")
+        override(self.obj_entry().nodegroups, "Size", "FLOAT", "3\\bumpers|flat")
+        self.assertPaths(self.every + ["parts/bumpers/Box_stock_flat.stl"])
+
+    def test_new_folders_go_below_it(self):
+        self.stock("False", "True\\parts\\stock\\*")
+        self.assertPaths(self.every + ["parts/stock/True/Box.stl"])
+
+    def test_settings_without_folders_still_apply(self):
+        override(self.col.nodegroups, "Size", "FLOAT", "3|*", "4|*")
+        self.stock("True\\parts")
+        self.assertPaths([p.replace("Box", f"Box_{s}") for p in self.every + ["parts/Box.stl"] for s in "34"])
+
+    def test_settings_above_the_folder_still_apply(self):
+        override(self.scene.batch_stl_global_nodegroups, "Word", "STRING", "x\\*", "y\\*")
+        override(self.preset.nodegroups, "Size", "FLOAT", "3\\*")
+        self.stock("True\\bumpers")
+        every = [p.replace("parts", f"{w}/parts/3") for p in self.every for w in "xy"]
+        self.assertPaths(every + ["x/parts/3/bumpers/Box.stl", "y/parts/3/bumpers/Box.stl"])
+        self.obj_entry().nodegroups[0].nodes[0].inputs[0].values[0].expr = "True\\parts"
+        self.assertPaths(every + ["x/parts/Box.stl", "y/parts/Box.stl"])
+
+    def test_order_in_the_table_does_not_matter(self):
+        for first in (True, False):
+            with self.subTest(flag_first=first):
+                self.obj_entry().nodegroups.clear()
+                nodes = self.obj_entry().nodegroups
+                if first: override(nodes, "Flag", "BOOLEAN", "False", "True\\parts|t")
+                override(nodes, "Size", "FLOAT", "3\\*", "4\\*")
+                if not first: override(nodes, "Flag", "BOOLEAN", "False", "True\\parts|t")
+                self.assertPaths(["parts/bumpers/3/Box.stl", "parts/bumpers/4/Box.stl", "parts/Box_t.stl"])
+
+    def test_value_without_a_folder_replaces_the_default(self):
+        """Of a parameter whose other values make folders, the plain value is the one that applies."""
+        override(self.col.nodegroups, "Size", "FLOAT", "3", "4\\*")
+        override(self.obj_entry().nodegroups, "Flag", "BOOLEAN", "True\\parts")
+        self.assertPaths(["parts/Box.stl", "parts/bumpers/Box.stl", "parts/bumpers/4/Box.stl"])
+        (*_rest, ovrs), = ce.targets.iter_export_objects(self.scene, self.preset)
+        combo, = [combo for combo, _tags, dirs in ce.engine.generate_named_combinations(ovrs) if ce.naming.LIFT in dirs]
+        self.assertEqual({inp.input_name: ce.engine.get_input_value(inp) for _ovr, inp in combo}, {"Size": 3.0, "Flag": True})
+
+    def test_values_in_the_same_folder_combine(self):
+        override(self.obj_entry().nodegroups, "Flag", "BOOLEAN", "False\\parts\\f", "True\\parts\\t")
+        override(self.obj_entry().nodegroups, "Size", "FLOAT", "3\\parts\\*", "4\\parts\\*")
+        self.assertPaths([f"parts/{f}/{s}/Box.stl" for f in "ft" for s in "34"] + ["parts/bumpers/Box.stl"])
+
+    def test_highest_folder_wins(self):
+        for level in ("Count", "Flag"):
+            self.obj_entry().nodegroups.clear()
+            nodes = self.obj_entry().nodegroups
+            exprs = {"Count": ("INT", "1\\parts|c"), "Flag": ("BOOLEAN", "True\\bumpers|f")}
+            for name in ("Count", "Flag") if level == "Count" else ("Flag", "Count"): override(nodes, name, *exprs[name])
+            self.assertPaths(["parts/Box_c.stl", "parts/bumpers/Box_f.stl", "parts/bumpers/Box.stl"])
+
+    def test_block_goes_there_with_its_values(self):
+        override(self.col.nodegroups, "Count", "INT", "1\\*", "2\\*")
+        override(self.obj_entry().nodegroups, "Size", "FLOAT", "3\\*", "4\\*", group_naming="\\parts")
+        self.assertPaths(["parts/3/Box.stl", "parts/4/Box.stl", "parts/bumpers/1/Box.stl", "parts/bumpers/2/Box.stl"])
+
+    def test_folder_of_the_block_around_the_value_is_left_out(self):
+        override(self.obj_entry().nodegroups, "Flag", "BOOLEAN", "False", "True\\parts|t", group_naming="\\G")
+        self.assertPaths(["parts/bumpers/G/Box.stl", "parts/Box_t.stl"])
+
+    def test_merging_into_a_folder_made_there(self):
+        self.stock("False", "True\\parts\\stock")
+        override(self.obj_entry().nodegroups, "Size", "FLOAT", "3\\stock\\*", "4\\stock\\*")
+        self.assertPaths(self.every + ["parts/stock/3/Box.stl", "parts/stock/4/Box.stl"])
+
+    def test_object_sub_folder(self):
+        self.obj_entry().sub_path = "left"
+        self.stock("False", "True\\parts")
+        left = [p.replace("Box", "left/Box") for p in self.every]
+        self.assertPaths(left + ["parts/Box.stl"])
+
+    def test_objects_with_different_sub_folders(self):
+        make_object("Box2", group=self.group)
+        ce.targets.sync_collection_objects(self.col)
+        self.obj_entry("Box2").sub_path = "x"
+        override(self.col.nodegroups, "Flag", "BOOLEAN", "False\\*", "True\\parts")
+        self.assertPaths(["parts/bumpers/False/Box.stl", "parts/bumpers/False/x/Box2.stl", "parts/Box.stl", "parts/Box2.stl"])
+
+    def test_name_a_value_makes_keeps_its_meaning(self):
+        """Values A and B in the preset folder A: 'A' is the branch of the value."""
+        self.preset.preset_prefix, self.col.sub_path = "A", ""
+        override(self.preset.nodegroups, "Word", "STRING", "A\\*", "B\\*")
+        override(self.obj_entry().nodegroups, "Size", "FLOAT", "3\\A\\*")
+        self.assertPaths(["A/3/Box.stl", "A/B/Box.stl"])
+
+    def test_name_after_a_new_folder_is_new(self):
+        override(self.obj_entry().nodegroups, "Size", "FLOAT", "3\\x\\parts")
+        self.assertPaths(["parts/bumpers/x/parts/Box.stl"])
+
+    def test_setting_in_a_branch_below_its_folder_never_applies(self):
+        override(self.col.nodegroups, "Count", "INT", "1\\*", "2\\*")
+        override(self.obj_entry().nodegroups, "Flag", "BOOLEAN", "True\\parts", group_naming="\\1")
+        self.assertPaths(["parts/bumpers/1/Box.stl", "parts/bumpers/2/Box.stl"])
+
+    def test_suggested_and_highlighted(self):
+        self.stock("False", "True\\parts")
+        nodegroups = self.obj_entry().nodegroups
+        val = nodegroups[0].nodes[0].inputs[0].values[1]
+        offers = [text for text, _desc in ce.props.search_value_expr(val, bpy.context, "True\\")]
+        for text in ("True\\parts\\", "True\\bumpers\\"): self.assertIn(text, offers)
+        _icon, merges, dead, tooltip = ce.ui.predict_table(nodegroups)[0, 0, 0, 1]
+        self.assertTrue(merges and not dead)
+        self.assertIn("Preset root directory", tooltip)
+        self.assertIn(ce.ui.LIFT_NOTE, tooltip)
+        self.assertFalse(ce.ui.predict_table(nodegroups)[0, 0, 0, 0][1])
+
+
 class FastCountTests(unittest.TestCase):
     """Without anchors every combination is a variant: the count is a product and generation skips the pruning walks.
     Forcing the pruning walks on random anchor-free stacks must not drop or change any variant."""
