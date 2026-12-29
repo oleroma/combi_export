@@ -901,37 +901,83 @@ class BranchExportTests(BlenderTestCase):
             self.assertEqual(run_export()[0], {'FINISHED'})
             self.assertEqual(wm.batch_stl_info_tab, tab)
 
-    def shift_click(self, *path):
-        """The files Shift on a file's button writes (path: its names below the root)."""
-        for name in written_files(self.tmp): os.remove(os.path.join(self.tmp, name))
-        run, context = ExportRun(branch=[self.top(), *path], branch_kind='FILE'), ContextProxy()
-        self.assertEqual(run.drive(context, run.invoke(context, types.SimpleNamespace(shift=True))), {'FINISHED'}, run.reports)
-        return written_files(self.tmp)
+    def popup(self, *path):
+        """The popup of Shift on a file's button (path: its names below the root), as opened."""
+        op = ce.export_operator.BATCH_STL_OT_export_matching
+        popup = types.SimpleNamespace(preset_index=-1, branch=json.dumps([self.top(), *path]), values=FakeCollection(), files=(),
+                                      reports=[])
+        popup.report = lambda level, message: popup.reports.append(message)
+        popup.matching = lambda: sorted("/".join(p[1:]) for p in op.matching(popup))
+        popup.ticks = lambda: [item.name for item in popup.values if item.use]
+        popup.loaded = op._load(popup, bpy.context)
+        return popup
 
-    def test_shift_on_a_file_with_one_name_everywhere(self):
-        self.two_levels()
-        make_object("Lid", group=bpy.data.node_groups["GN"])
-        self.assertEqual(self.shift_click("1", "3", "Box.stl"), ["1/3/Box.stl", "1/4/Box.stl", "2/3/Box.stl", "2/4/Box.stl"])
-
-    def test_shift_on_a_file_does_not_depend_on_its_name(self):
-        """The size names the folder and the file, Count only the file: the counterpart has the same Count."""
-        make_object("Box", group=make_gn_group())
+    def cases(self):
+        """Like a case with optional parts, all in one folder: Word and Count name every file, Flag only some."""
+        make_object("Top", group=make_gn_group())
         make_object("Lid", group=bpy.data.node_groups["GN"])
         preset = make_preset()
-        size = override(preset.nodegroups, "Word", "STRING", "big\\*", "small\\*")
-        for value, tag in zip(size.values, ("huge", "x_*")): value.use_tag, value.tag = True, tag
+        override(preset.nodegroups, "Word", "STRING", "std|*", "indent|*")
+        override(preset.nodegroups, "Flag", "BOOLEAN", "False", "True|top_grid")
         override(preset.nodegroups, "Count", "INT", "3|*", "4|*")
-        ce.targets.sync_collection_objects(preset.collections[0])
-        next(o for o in preset.collections[0].objects if o.name == "Box").export_name = "my part"
-        files = sorted(planned_paths())
-        big = [f for f in files if f.startswith("big/my")]
-        self.assertEqual((len(files), len(big)), (8, 2), files)
-        for name in big:
-            small, = (f for f in files if f.startswith("small/my") and f[-5:] == name[-5:])
-            self.assertNotEqual(small.split("/")[1], name.split("/")[1])
-            self.assertEqual(self.shift_click(*name.split("/")), [name, small])
+        bpy.context.window_manager.batch_stl_match_values = "[]"
+        self.assertIn("Top_std_top_grid_3.stl", planned_paths())
+        return preset
 
-    def test_shift_on_a_file_without_counterparts(self):
+    def test_shift_on_a_file_picks_files_by_value(self):
+        self.cases()
+        popup = self.popup("Top_std_top_grid_3.stl")
+        self.assertEqual([item.name for item in popup.values], ["Word: std", "Flag: top_grid", "Count: 3"])
+        self.assertEqual(popup.ticks(), ["Count: 3"], "the last part of the name")
+        self.assertEqual(popup.matching(), ["Top_indent_3.stl", "Top_indent_top_grid_3.stl", "Top_std_3.stl", "Top_std_top_grid_3.stl"])
+        for item in popup.values: item.use = item.name == "Flag: top_grid"
+        self.assertEqual(popup.matching(), [f"Top_{w}_top_grid_{n}.stl" for w in ("indent", "std") for n in (3, 4)])
+        for item in popup.values: item.use = item.name != "Count: 3"
+        self.assertEqual(popup.matching(), ["Top_std_top_grid_3.stl", "Top_std_top_grid_4.stl"])
+        for item in popup.values: item.use = False
+        self.assertEqual(len(popup.matching()), 8, "every file of the object, and none of Lid")
+
+    def test_the_last_ticks_come_back_on_a_file_with_those_values(self):
+        self.cases()
+        popup = self.popup("Top_std_top_grid_3.stl")
+        grid, = (item.key for item in popup.values if item.name == "Flag: top_grid")
+        bpy.context.window_manager.batch_stl_match_values = json.dumps([grid])
+        self.assertEqual(self.popup("Lid_indent_top_grid_4.stl").ticks(), ["Flag: top_grid"])
+        without = self.popup("Top_indent_4.stl")
+        self.assertEqual([item.name for item in without.values], ["Word: indent", "Flag: False", "Count: 4"], "unnamed values can be ticked too")
+        self.assertEqual(without.ticks(), ["Count: 4"])
+
+    def test_shift_on_a_file_does_not_depend_on_folders_or_names(self):
+        """The size names the folder and the file differently, Count only the file."""
         make_object("Box", group=make_gn_group())
-        override(make_preset().nodegroups, "Count", "INT", "3|*", "4|*")
-        self.assertEqual(self.shift_click("Box_3.stl"), ["Box_3.stl"])
+        preset = make_preset()
+        override(preset.nodegroups, "Word", "STRING", "big\\*|huge", "small\\*|x_*")
+        override(preset.nodegroups, "Count", "INT", "3|*", "4|*")
+        bpy.context.window_manager.batch_stl_match_values = "[]"
+        self.assertEqual(self.popup("big", "Box_huge_3.stl").matching(), ["big/Box_huge_3.stl", "small/Box_x_small_3.stl"])
+
+    def test_values_that_only_name_folders(self):
+        self.two_levels()
+        bpy.context.window_manager.batch_stl_match_values = "[]"
+        popup = self.popup("1", "3", "Box.stl")
+        self.assertEqual((popup.ticks(), popup.matching()), (["Count: 3"], ["1/3/Box.stl", "2/3/Box.stl"]))
+        self.assertEqual(len(self.popup("Plain.stl").values), 0, "one file: nothing to choose")
+        missing = self.popup("9", "Box.stl")
+        self.assertFalse(missing.loaded)
+        self.assertIn("Nothing to export", missing.reports[0])
+
+    def test_picked_files_are_exported(self):
+        self.cases()
+        paths = [[self.top(), name] for name in ("Top_std_top_grid_3.stl", "Top_indent_top_grid_3.stl")]
+        result, run = run_export(branch=paths, branch_kind='FILES')
+        self.assertEqual(result, {'FINISHED'}, "\n".join(run.log()))
+        self.assertEqual(written_files(self.tmp), ["Top_indent_top_grid_3.stl", "Top_std_top_grid_3.stl"])
+        for wrong in (["R"], [["R"], "x"], [[]]):
+            self.assertEqual(run_export(branch=wrong, branch_kind='FILES')[0], {'CANCELLED'}, wrong)
+
+
+class FakeCollection(list):
+    """An operator's CollectionProperty: add() makes the items."""
+    def add(self):
+        self.append(types.SimpleNamespace(name="", key="", use=False))
+        return self[-1]
