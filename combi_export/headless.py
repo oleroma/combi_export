@@ -1,5 +1,6 @@
 """What runs in the headless worker process: the job manifest, applying and reverting overrides on the scene, and the
 export loop (run_headless_export). The worker starts with WORKER_SCRIPT (headless_main.py)."""
+import itertools
 import os
 import json
 import time
@@ -14,6 +15,7 @@ from .engine import MockOverride, count_and_keep_combinations, generate_named_co
 from .targets import (EDITING_MODES, branch_batches, branch_files, branch_matcher, group_by_signature, is_direct, iter_export_objects,
     live_collections)
 from .stl import collect_instance_arrays, export_object_stl
+from .grid_share import LOOK_AHEAD, GridSharing
 
 # Variants the worker keeps from counting for the export (about 2 KB each); past this many they are generated again
 KEEP_VARIANTS = 20000
@@ -140,6 +142,12 @@ def leave_edit_modes():
             with bpy.context.temp_override(scene=scene, view_layer=view_layer, object=obj, active_object=obj):
                 bpy.ops.object.mode_set(mode='OBJECT')
         except RuntimeError as e: print(f"WARNING: could not leave {obj.mode.title()} Mode of '{obj.name}', some of its modifiers may be missing: {e}", flush=True)
+
+def in_groups(items, size):
+    """(list of up to `size` items, index in it) of every item: each comes with the ones around it."""
+    items = iter(items)
+    while group := list(itertools.islice(items, size)):
+        for index in range(len(group)): yield group, index
 
 _reported_failures = set()
 
@@ -333,6 +341,7 @@ def run_headless_export(job_file_path):
     print(f"BATCH_STL_TOTAL:{total_ops}", flush=True)
 
     current_op_step, batch_counter, first_export_started = 0, 1, False
+    sharing = GridSharing(os.path.dirname(job_file_path), view_layer)
 
     for signature, (all_overrides, batch_items) in batches.items():
         num_combinations, variants = batch_variants.pop(signature)
@@ -342,23 +351,32 @@ def run_headless_export(job_file_path):
 
         baseline_global_states, baseline_mod_states = capture_baseline_states(all_overrides, batch_objects)
 
-        try:
+        def set_variant(variant):
+            # A parameter left out of this variant (no value applies to its branch) must be back at its baseline,
+            # not keep what the previous variant set.
+            combo_overrides = reconstruct_overrides_for_combo(variant[1])
+            written = override_targets(combo_overrides)
+            revert_overrides(baseline_global_states, baseline_mod_states, batch_objects, skip=written)
+            rejected = apply_overrides(combo_overrides, batch_objects, base_dir)
+            if rejected: revert_overrides(baseline_global_states, baseline_mod_states, batch_objects, skip=written - rejected)
+
+        def with_files():
+            """(number of the variant, its combo, its files) of the variants that have files to write. The paths come from
+            the names alone: a variant with no file in the branch is skipped before it is built."""
             for combo_idx, (combo, tags_by_level, paths_by_level) in enumerate(variants):
-                # The paths come from the names alone: a variant with no file in the branch is skipped before it is built
                 files = branch_files(preset, batch_items, tags_by_level, paths_by_level, root_dir, base_dir, in_branch)
-                if not files: continue
+                if files: yield combo_idx, combo, files
+
+        try:
+            sharing.begin(batch_objects, override_targets(all_overrides), set_variant)
+            for group, index in in_groups(with_files(), LOOK_AHEAD):
+                combo_idx, _combo, files = group[index]
                 t_perm_start = time.perf_counter()
                 if not first_export_started:
                     print(f"=== Headless init took {time.time() - start_time_unix:.2f} s to start first export ===", flush=True)
                     first_export_started = True
 
-                # A parameter left out of this variant (no value applies to its branch) must be back at its baseline,
-                # not keep what the previous variant set.
-                combo_overrides = reconstruct_overrides_for_combo(combo)
-                written = override_targets(combo_overrides)
-                revert_overrides(baseline_global_states, baseline_mod_states, batch_objects, skip=written)
-                rejected = apply_overrides(combo_overrides, batch_objects, base_dir)
-                if rejected: revert_overrides(baseline_global_states, baseline_mod_states, batch_objects, skip=written - rejected)
+                sharing.prepare(group, index)
                 view_layer.update()
                 depsgraph = view_layer.depsgraph
                 instance_arrays = collect_instance_arrays(depsgraph, batch_objects)
@@ -371,9 +389,10 @@ def run_headless_export(job_file_path):
                     print(f"BATCH_STL_PROGRESS:{current_op_step}", flush=True)
 
         finally:
+            # Nothing is evaluated here: the next batch does it once, with its own collections and values
+            sharing.end()
             revert_overrides(baseline_global_states, baseline_mod_states, batch_objects)
             restore_disabled(enabled)
-            view_layer.update()
 
         batch_counter += 1
 
