@@ -67,6 +67,8 @@ The package (`combi_export/`) has one module per subsystem. Each module imports 
 | `stl.py` | The STL writer (section 5). |
 | `data.py` | Active item lookups, export jobs and their logs, JSON / clipboard copies (`copy_setup_to_dict` for a file), the JSON saved with the file (`write_saved_json`) and data versioning (`DATA_VERSION`, `migrate_scene_data`, `prepare_scene`, the append and save handlers). |
 | `validation.py` | `is_override_*_valid`, `is_preset_setup_valid`. |
+| `grid_graph.py` | Reads Geometry Nodes trees: what a volume grid is made of in a variant, as a fingerprint (`NodeGraph`, `VariantReader`). See *Shared Grids*. |
+| `grid_share.py` | `GridSharing`: compares the coming variants, stores the grids that repeat and makes the trees read them. |
 | `headless.py` | The worker side: `write_job_file`, baseline capture, `apply_overrides` / `revert_overrides`, `run_headless_export`. |
 | `headless_main.py` | The script the worker process starts with (see *Process Spawn*). Not imported by the add-on. |
 | `ui_cache.py` | `rebuild_ui_cache_if_dirty`, the stats, the depsgraph / undo handlers and the directory tree data with its expansion state. |
@@ -175,9 +177,15 @@ When generating variations for an object, overrides are gathered in hierarchical
      - **Evaluation Loop**:
        - Restores the baseline of every socket the variant leaves out (`revert_overrides(..., skip=override_targets(combo))`), so a parameter without a value in this branch is back at its default instead of keeping the previous variant's value.
        - Applies overrides via `apply_overrides`. A `//` path for a file path socket starts at `base_dir`, not at the copy (`file_path_value`). A value Blender rejects is logged, and its socket goes back to the baseline.
+       - Makes the grids it shares with other variants ready (`GridSharing.prepare`, see *Shared Grids*).
        - Calls `view_layer.update()` on the job's view layer and takes its depsgraph (`view_layer.depsgraph`).
        - Collects the batch's unrealized instances (`collect_instance_arrays`, eye-hidden objects included as on the direct path).
        - Writes STL files via `export_object_stl` (a wrapper around `write_object_stl` that logs an unwritable file as `FAILED` and continues).
+     - **Shared Grids (`grid_share.py`, `grid_graph.py`)**: voxel remeshing (Mesh to SDF Grid, SDF Grid Offset, ...) can take most of an evaluation, and Blender keeps nothing of it between variants, although many only change what is built around the same grids. The worker computes such a grid once:
+       - Up to `LOOK_AHEAD` (64) variants are compared before the first of them is exported, so the first file comes later. `VariantReader` follows the tree upstream from the output and gives each grid a fingerprint: the nodes, settings and links that make it, with the content of the single values and of the geometry made without grids. The worker evaluates that content (*probes*: extra sockets carry it to the modifier's output), so it does not matter where a value comes from. Switches are followed only into the branch the variant takes.
+       - A grid needed more than once is saved to a `.vdb` file in the export's temp folder, and the tree reads it (Object Info > Get Named Grid) through a Switch in place of the link that made it. The nodes are added to the worker's copy only and stay for later batches, which share the stored grids.
+       - Whatever is not understood (drivers on a node, zones, imports, an overridden link) raises `Unknown`: that grid is computed for every variant as before. Any other problem, or another evaluated object that reads the exported one, ends the sharing of the batch with a line in the log (`_give_up`), and the export goes on without it. A modifier group used by several objects is only shared when no override finds it by name.
+       - Blender's Scale Elements adds up centers on several threads, and the rounding depends on how the work is split, i.e. on what else runs. Geometry made with it can differ in the last digits (about 0.00001 mm) from an export without sharing, as it does between machines with different thread counts.
      - **Restoration (`revert_overrides`)**: Re-applies baseline values and links.
   5. **Teardown**:
      - Worker exits with code 0.

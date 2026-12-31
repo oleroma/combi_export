@@ -8,7 +8,8 @@ window manager properties, app handlers and the UI cache timer.
 import sys
 
 # Modules in dependency order: each one imports only modules listed before it
-_MODULES = ("paths", "common", "nodes", "naming", "fields", "engine", "scope", "targets", "stl", "data", "validation", "headless",
+_MODULES = ("paths", "common", "nodes", "naming", "fields", "engine", "scope", "targets", "stl", "data", "validation",
+            "grid_graph", "grid_share", "headless",
             "standby", "ui_cache", "props", "operators", "export_operator", "ui")
 
 if "bpy" in locals():
@@ -21,7 +22,8 @@ if "bpy" in locals():
 import bpy
 from bpy.app.handlers import persistent
 
-from . import (paths, common, nodes, naming, fields, engine, scope, targets, stl, data, validation, headless, standby,
+from . import (paths, common, nodes, naming, fields, engine, scope, targets, stl, data, validation, grid_graph,
+               grid_share, headless, standby,
                ui_cache, props, operators, export_operator, ui)
 from .common import OVERRIDES_OPEN_PROPS, mark_dirty
 from .data import SAVED_JSON_SUFFIX, batch_stl_import_handler, batch_stl_save_handler, batch_stl_saved_handler, prepare_scenes
